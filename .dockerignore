@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+__pycache__
+.pytest_cache
+donnees
+data
+sortie
+tests
+config.yaml
+.env
+*.pdf
+*:Zone.Identifier
+certs/tls

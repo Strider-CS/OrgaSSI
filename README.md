@@ -1,0 +1,119 @@
+# OrgaSSI — Planning SOC / BAL
+
+Outil interne de l'équipe sécurité : génère chaque semaine le planning des rôles **SOC**
+(alertes et cases) et **BAL** (boîte aux lettres de l'équipe), de façon équitable, en tenant compte
+des congés (import Horoquartz), des jours fériés et des préférences ; diffuse l'organisation par
+mail et l'exporte pour Sekoia.
+
+- **Utilisation** : ce fichier.
+- **Installation sur un serveur** : [DEPLOIEMENT.md](DEPLOIEMENT.md).
+- **Historique des versions** : [CHANGELOG.md](CHANGELOG.md).
+- **Signaler une faille** : [SECURITY.md](SECURITY.md). Licence : [MIT](LICENSE).
+
+## Démarrage local (développement)
+
+```bash
+./lancer.sh     # crée l'environnement et le premier compte si besoin → http://localhost:8501
+```
+
+Comptes et tâches en ligne de commande :
+
+```bash
+.venv/bin/python -m orgassi utilisateur ajouter|mdp|supprimer|liste [identifiant]
+.venv/bin/python -m orgassi generer  [--semaine 2026-W49]          # défaut : semaine prochaine
+.venv/bin/python -m orgassi verifier | exporter
+.venv/bin/python -m orgassi envoyer  [--mois] [--simulation]       # mail d'organisation
+.venv/bin/python -m orgassi sekoia   [--mois]                      # export JSON pour Sekoia
+.venv/bin/python -m orgassi purger                                 # purge RGPD manuelle
+```
+
+## L'interface
+
+Un seul écran : la **grille équipe × jours** de la semaine.
+
+- **Clic sur une case** → SOC / BAL / Libre, ou « Absent(e) » avec motif et date de fin.
+- **Clavier** : survoler une case puis `S` (SOC), `B` (BAL), `Suppr` (libérer), `A` (absence) ;
+  `←` / `→` pour changer de semaine, `Échap` pour fermer.
+- Attribuer quelqu'un sur un créneau déjà pris **remplace** l'ancien titulaire.
+- **⚙ Proposer** : « Compléter les cases vides » (garde vos choix) ou « Tout reproposer ».
+- En-tête de colonne : couverture du jour ; colonnes de droite : charge de la semaine et cumul
+  SOC · BAL sur la fenêtre d'équité.
+- **✉ Mail à l'équipe** : organisation de la **semaine** ou du **mois**, avec aperçu avant envoi.
+  Après envoi, toute modification est signalée et le mail suivant est un « [Mise à jour] » qui met
+  en évidence les changements. (Invitations Outlook par créneau : `messagerie.invitations: true`.)
+- **⚡ Indispo soudaine** (ou depuis une case SOC/BAL) : marque la personne absente, propose un
+  remplaçant pour chacun de ses créneaux (modifiable), sans toucher au reste ; option pour prévenir
+  l'équipe. L'équité se rattrape d'elle-même les semaines suivantes.
+- **📥 Horoquartz** : import des absences depuis le PDF eTemptation (voir plus bas).
+- **👥 Équipe** : membres, emails, nom Horoquartz, identifiant Sekoia, jours non travaillés, préférences.
+- **⬇ Exporter** : Excel, CSV, et **Pour Sekoia…** (JSON / CSV).
+
+## Règles de planification
+
+- Chaque jour ouvré non férié : 1 SOC + 1 BAL, deux personnes différentes.
+- Personnes absentes ou en jour non travaillé jamais attribuées.
+- Équité : au plus `max_creneaux_semaine` (2) créneaux par personne et par semaine, sauf si les
+  absences l'imposent ; sur `semaines_historique` semaines, ceux qui ont fait le moins de SOC
+  (resp. BAL) passent en priorité.
+- Préférences (« préfère » / « évite », sur un rôle et/ou un jour) : prises en compte si possible.
+- Moins de 2 personnes disponibles un jour → le SOC est couvert en priorité et une alerte est levée.
+- Résultat reproductible (même entrée → même planning).
+
+## Absences depuis Horoquartz
+
+1. Dans eTemptation : **Planning d'équipe** → mois voulu → **Imprimer** (PDF).
+2. Dans OrgaSSI : **📥 Horoquartz**, ou glisser le PDF n'importe où sur la page.
+3. Relire l'aperçu (absences ajoutées / retirées, conflits), puis **Appliquer**.
+
+- Les absences importées sont marquées **HQ**. Un nouvel import remplace les absences HQ de la
+  période (un congé annulé dans Horoquartz disparaît) ; les absences saisies à la main ne sont pas
+  touchées. Les absences annulées (icône ✕ dans le PDF) sont ignorées.
+- Tout libellé compte comme absence (ABSENCE, CONGÉ PAYÉ, JFO, RTT…) sauf ceux de
+  `horoquartz.libelles_disponibles` (télétravail, consigne = télétravail des collègues…).
+- Le PDF n'est jamais conservé sur le serveur (lu en mémoire).
+
+## Export pour Sekoia
+
+Fichier `orgassi_planning_<semaine|mois>.json` : pour chaque jour ouvré, la personne **SOC**
+(destinataire des alertes et cases), la BAL, les disponibles et les absents, avec email et
+identifiant Sekoia. Format décrit en tête de [`orgassi/sekoia.py`](orgassi/sekoia.py).
+
+Une **API en lecture seule** est aussi disponible pour la custom app Sekoia (jeton dédié, voir
+DEPLOIEMENT.md) :
+
+```
+GET /api/sekoia/v1/aujourdhui                      Authorization: Bearer <jeton>
+GET /api/sekoia/v1/planning?du=AAAA-MM-JJ&au=…     (93 jours max)
+```
+
+## Sécurité et données personnelles
+
+- Accès par compte nominatif (mot de passe ≥ 12 caractères, haché scrypt), session de 12 h,
+  blocage après 5 échecs ; prévu pour être remplacé par le SSO de l'entreprise.
+- Protection CSRF, en-têtes de sécurité stricts (CSP sans ressource externe), HTTPS via le reverse proxy.
+- **Journal d'audit** (`audit.log`) : connexions, modifications, envois, imports — qui, quoi, quand.
+- **RGPD** : aucun motif médical stocké (« Maladie » → « Indisponible »), purge automatique des
+  absences, plannings, exports et journaux au-delà de `donnees.retention_mois` (12 mois).
+- Les données (`donnees/`, `data/`, `config.yaml`, `.env`, PDF) ne sont **jamais versionnées**.
+
+## Structure du code
+
+| Module | Rôle |
+|---|---|
+| `orgassi/planificateur.py` | Moteur de planification (coût + recherche locale) et vérifications |
+| `orgassi/service.py`, `rattrapage.py` | Actions métier (cases, génération, indisponibilité soudaine) |
+| `orgassi/horoquartz.py`, `import_absences.py` | Lecture du PDF eTemptation et import des absences |
+| `orgassi/diffusion.py`, `notification.py` | Mail d'organisation, suivi de diffusion, transports (dossier / SMTP) |
+| `orgassi/sekoia.py` | Export JSON / CSV pour Sekoia |
+| `orgassi/securite.py` | Comptes, limitation des tentatives, jeton Sekoia, audit, purge RGPD |
+| `orgassi/web.py`, `orgassi/static/` | Serveur web (API JSON) et interface |
+| `orgassi/config.py`, `stockage.py` | Configuration et stockage fichiers |
+
+Données d'une installation (dossier `ORGASSI_DIR`) : `config.yaml`, `donnees/` (équipe, absences,
+plannings, comptes, audit), `sortie/` (exports, mails en mode test).
+
+## Contribuer
+
+1. Branche à partir de `main`, puis pull request ; la CI lance les tests et construit l'image.
+2. Tests : `.venv/bin/python -m pytest -q`.
+3. Mettre à jour [CHANGELOG.md](CHANGELOG.md) ; une version = un tag `vX.Y.Z`.

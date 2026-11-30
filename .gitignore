@@ -1,0 +1,19 @@
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Données et configuration propres à chaque installation — DONNÉES PERSONNELLES, jamais dans Git
+donnees/
+data/
+sortie/
+config.yaml
+.env
+*.pdf
+*:Zone.Identifier
+
+# Certificats et clés
+*.crt
+*.key
+*.pem

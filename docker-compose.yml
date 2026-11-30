@@ -1,0 +1,43 @@
+# OrgaSSI — déploiement : `docker compose up -d --build` (voir DEPLOIEMENT.md)
+services:
+  orgassi:
+    build: .
+    image: orgassi:local
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data            # données (équipe, absences, plannings, comptes, audit) — à sauvegarder
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - interne
+    # Aucun port publié : seul le reverse proxy y accède.
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs/tls:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - orgassi
+    networks:
+      - interne
+
+networks:
+  interne:
+
+volumes:
+  caddy_data:
+  caddy_config:

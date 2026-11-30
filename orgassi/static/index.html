@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrgaSSI · Planning SOC / BAL</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="entete">
+    <div class="marque"><span class="logo">🛡️</span> OrgaSSI</div>
+    <nav class="semaine-nav">
+      <button class="btn icone" id="prec" title="Semaine précédente (←)">‹</button>
+      <div class="semaine-titre">
+        <div id="titre">Semaine —</div>
+        <div id="periode" class="muted"></div>
+      </div>
+      <button class="btn icone" id="suiv" title="Semaine suivante (→)">›</button>
+      <button class="btn lien" id="raccourci-sem"></button>
+    </nav>
+    <button class="btn soudain" id="btn-ratt" title="Quelqu'un est indisponible au dernier moment : le remplacer">⚡ Indispo soudaine</button>
+    <button class="btn" id="btn-import" title="Importer les absences depuis l'export PDF eTemptation">📥 Horoquartz</button>
+    <button class="btn" id="btn-equipe">👥 Équipe</button>
+    <div class="session"><span id="moi" class="muted"></span>
+      <button class="btn lien" id="btn-logout" title="Se déconnecter">Déconnexion</button></div>
+  </header>
+
+  <main>
+    <section class="barre">
+      <div class="barre-gauche"><div id="statut"></div><div id="aujourdhui" class="aujourdhui"></div></div>
+      <div class="actions">
+        <div class="deroulant" id="dd-proposer">
+          <button class="btn" id="btn-proposer">⚙ Proposer</button>
+          <div class="menu-dd">
+            <button data-mode="completer"><b>Compléter les cases vides</b><span>Garde vos choix, remplit les trous</span></button>
+            <button data-mode="tout"><b>Tout reproposer</b><span>Recalcule toute la semaine</span></button>
+          </div>
+        </div>
+        <div class="deroulant" id="dd-export">
+          <button class="btn">⬇ Exporter</button>
+          <div class="menu-dd">
+            <a id="exp-xlsx"><b>Excel</b><span>.xlsx</span></a>
+            <a id="exp-csv"><b>CSV</b><span>.csv</span></a>
+            <button id="exp-sekoia"><b>Pour Sekoia…</b><span>Planning + disponibilités (JSON / CSV)</span></button>
+          </div>
+        </div>
+        <button class="btn primaire" id="btn-envoyer">✉ Mail à l'équipe</button>
+      </div>
+    </section>
+
+    <section id="vide" class="vide" hidden>
+      <div>
+        <h2>Pas encore de planning pour cette semaine</h2>
+        <p class="muted">Vérifiez d'abord les absences dans la grille (clic sur une case → Absent), puis lancez la proposition.</p>
+      </div>
+      <button class="btn primaire grand" id="btn-proposer-vide">⚙ Proposer un planning</button>
+    </section>
+
+    <div class="grille-cadre">
+      <table class="grille" id="grille"></table>
+    </div>
+
+    <div class="legende">
+      <span><i class="pastille soc">SOC</i> alertes &amp; cases</span>
+      <span><i class="pastille bal">BAL</i> boîte aux lettres</span>
+      <span><i class="pastille abs">Congés</i> absent</span>
+      <span><i class="pastille off">—</i> non travaillé</span>
+      <span class="astuce">Astuce : survolez une case et tapez <kbd>S</kbd> <kbd>B</kbd> <kbd>Suppr</kbd> ou <kbd>A</kbd> (absent)</span>
+    </div>
+
+    <section id="alertes" class="alertes"></section>
+  </main>
+
+  <!-- Menu d'une case -->
+  <div id="menu-case" class="menu-case" hidden></div>
+
+  <!-- Panneau équipe -->
+  <aside id="panneau" class="panneau" hidden>
+    <div class="panneau-tete">
+      <h2>Équipe</h2>
+      <button class="btn icone" data-fermer>✕</button>
+    </div>
+    <p class="muted petit">Le nom sert d'identifiant (historique, absences). Pour un départ, désactivez la personne plutôt que de la supprimer.</p>
+    <div id="liste-membres"></div>
+    <button class="btn lien" id="ajout-membre">+ Ajouter un équipier</button>
+    <div class="panneau-pied">
+      <button class="btn" data-fermer>Annuler</button>
+      <button class="btn primaire" id="sauver-equipe">Enregistrer</button>
+    </div>
+  </aside>
+
+  <!-- Mail d'organisation -->
+  <div id="modale" class="voile" hidden>
+    <div class="modale large">
+      <h2>Mail d'organisation à l'équipe</h2>
+      <div class="segment" id="d-portee">
+        <button data-portee="semaine" id="d-semaine">Semaine</button>
+        <button data-portee="mois" id="d-mois">Mois</button>
+      </div>
+      <label class="champ">Destinataires <span class="muted">(séparés par des virgules ; mémorisés)</span>
+        <input id="d-dest" placeholder="equipe-ssi@…"></label>
+      <div class="note test" id="d-dest-aide" hidden>Aucune adresse connue : indiquez par exemple l'adresse de la boîte de l'équipe, ou les emails des équipiers. Elle sera mémorisée.</div>
+      <div id="d-mode"></div>
+      <div class="apercu-mail">
+        <div class="sujet">Objet : <b id="d-sujet"></b></div>
+        <iframe id="d-apercu" sandbox title="Aperçu du mail"></iframe>
+      </div>
+      <div class="modale-pied">
+        <button class="btn" data-fermer>Annuler</button>
+        <button class="btn primaire" id="confirmer-envoi">Envoyer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Sekoia -->
+  <div id="modale-sekoia" class="voile" hidden>
+    <div class="modale large">
+      <h2>Export pour Sekoia</h2>
+      <p class="muted petit">Pour chaque jour ouvré : la personne SOC (destinataire des alertes et des cases),
+        la personne BAL, les disponibles et les absents, avec email et identifiant Sekoia.</p>
+      <div class="segment" id="s-portee">
+        <button data-portee="semaine" id="s-semaine">Semaine</button>
+        <button data-portee="mois" id="s-mois">Mois</button>
+      </div>
+      <div id="s-corps"></div>
+      <div class="modale-pied">
+        <button class="btn" data-fermer>Fermer</button>
+        <a class="btn" id="s-csv">⬇ CSV</a>
+        <a class="btn primaire" id="s-json">⬇ JSON</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Indisponibilité soudaine -->
+  <div id="modale-ratt" class="voile" hidden>
+    <div class="modale large">
+      <h2>⚡ Indisponibilité soudaine</h2>
+      <p class="muted petit">La personne est marquée absente et ses créneaux sont réattribués, sans toucher au reste du planning.
+        L'équité se rattrape ensuite automatiquement sur les semaines suivantes.
+        Par respect de la vie privée, aucun motif médical n'est enregistré.</p>
+      <div class="ratt-form">
+        <label class="champ">Qui ?<select id="r-nom"></select></label>
+        <label class="champ">Du<input type="date" id="r-du"></label>
+        <label class="champ">Au (inclus)<input type="date" id="r-au"></label>
+        <label class="champ">Motif<select id="r-motif">
+          <option>Indisponible</option><option>Imprévu</option>
+          <option>Formation</option><option>Autre</option></select></label>
+      </div>
+      <div id="r-resultat"></div>
+      <label class="case-a-cocher" id="r-prevenir-ligne"><input type="checkbox" id="r-prevenir" checked>
+        Prévenir l'équipe par mail du changement</label>
+      <div class="modale-pied">
+        <button class="btn" data-fermer>Annuler</button>
+        <button class="btn primaire" id="confirmer-ratt">Valider</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Horoquartz -->
+  <div id="modale-import" class="voile" hidden>
+    <div class="modale large">
+      <h2>Importer les absences Horoquartz</h2>
+      <div id="import-corps"></div>
+      <div class="modale-pied">
+        <button class="btn" data-fermer>Annuler</button>
+        <button class="btn primaire" id="confirmer-import" hidden>Appliquer</button>
+      </div>
+    </div>
+  </div>
+  <input type="file" id="fichier-import" accept=".pdf,application/pdf" hidden>
+  <div id="depot" class="depot" hidden><div>📥 Déposez le PDF Horoquartz</div></div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

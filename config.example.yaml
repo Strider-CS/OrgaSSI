@@ -1,0 +1,39 @@
+# Configuration OrgaSSI
+
+regles:
+  max_creneaux_semaine: 2     # créneaux (SOC + BAL) max par personne et par semaine, hors cas forcé
+  semaines_historique: 12     # fenêtre utilisée pour l'équité sur la durée
+
+horaires:
+  debut: "07:00"
+  fin: "19:00"
+  fuseau: Europe/Paris
+  statut_agenda: BUSY         # FREE | TENTATIVE | BUSY | OOF | WORKINGELSEWHERE
+
+jours_feries:
+  ignores: []                 # ex. ["Lundi de Pentecôte"] si journée de solidarité travaillée
+  supplementaires: []         # ex. [2026-12-24] pour un pont / jour non travaillé
+
+messagerie:
+  mode: dossier               # dossier = test (mails .eml écrits dans sortie/mails) | smtp = envoi réel
+  invitations: false          # true = envoie aussi une invitation Outlook par créneau
+  dossier_sortie: sortie/mails
+  expediteur: orgassi@exemple.fr
+  liste_diffusion: []         # vide = tous les membres actifs ; sinon ex. [equipe-ssi@exemple.fr]
+  smtp:
+    hote: smtp.exemple.fr
+    port: 25
+    starttls: false
+    utilisateur: ""           # vide = relais sans authentification
+    mot_de_passe_env: ORGASSI_SMTP_PASSWORD   # le mot de passe est lu dans cette variable d'environnement
+
+horoquartz:
+  # CONSIGNE = télétravail des collègues vu depuis le compte de l'auteur de l'export.
+  # Libellés Horoquartz qui N'EMPÊCHENT PAS de tenir SOC / BAL (comparaison par début de libellé,
+  # sans tenir compte des accents). Tout autre libellé (ABSENCE, CONGÉ PAYÉ, JFO, RTT…) = absent.
+  libelles_disponibles: [TÉLÉTRAVAIL, CONSIGNE, FORFAIT JOUR, REPOS WEEK-END, FÉRIÉ, PRÉSENCE]
+  demi_journee_indisponible: true   # une demi-journée d'absence bloque la journée (créneau 7h–19h)
+  annulees_comme_absence: false     # absences annulées (icône ✕ dans le PDF) : ignorées
+
+donnees:
+  retention_mois: 12          # purge automatique (RGPD) des absences, plannings et exports plus anciens

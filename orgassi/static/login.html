@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrgaSSI · Connexion</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="page-login">
+  <form class="carte-login" id="form" autocomplete="on">
+    <div class="marque"><span class="logo">🛡️</span> OrgaSSI</div>
+    <p class="muted">Planning SOC / BAL de l'équipe</p>
+    <label class="champ">Identifiant
+      <input id="login" name="username" autocomplete="username" required autofocus></label>
+    <label class="champ">Mot de passe
+      <input id="mdp" name="password" type="password" autocomplete="current-password" required></label>
+    <div id="erreur" class="alerte erreur" hidden></div>
+    <button class="btn primaire grand" type="submit">Se connecter</button>
+  </form>
+  <script src="/static/login.js"></script>
+</body>
+</html>

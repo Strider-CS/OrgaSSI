@@ -1,0 +1,14 @@
+# Reverse proxy HTTPS devant OrgaSSI
+{$ORGASSI_DOMAINE} {
+	# Certificat : par défaut, autorité interne de Caddy (avertissement navigateur tant que sa racine
+	# n'est pas déployée sur les postes). Avec un certificat d'entreprise, remplacer par :
+	#   tls /certs/orgassi.crt /certs/orgassi.key
+	tls internal
+
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy orgassi:8000
+}
