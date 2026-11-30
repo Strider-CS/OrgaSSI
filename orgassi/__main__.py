@@ -134,9 +134,13 @@ def _demo(chemins: Chemins) -> int:
         mdp = secrets.token_urlsafe(12)
         securite.definir_compte(chemins, "admin", mdp)
         securite.auditer(chemins, "cli", "compte_demo")
-        cadre = "─" * 46
-        print(f"\n┌{cadre}┐\n│ Compte créé — notez-le, il ne sera plus affiché │\n"
-              f"│   identifiant  : admin{' ' * 23}│\n│   mot de passe : {mdp:<28}│\n└{cadre}┘\n")
+        lignes = ["Compte créé — notez-le, il ne sera plus affiché",
+                  "  identifiant  : admin", f"  mot de passe : {mdp}"]
+        larg = max(len(l) for l in lignes) + 2
+        print("\n┌" + "─" * larg + "┐")
+        for l in lignes:
+            print("│ " + l.ljust(larg - 1) + "│")
+        print("└" + "─" * larg + "┘\n")
     return 0
 
 

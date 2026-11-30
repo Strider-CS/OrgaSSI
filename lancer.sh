@@ -33,7 +33,9 @@ if [ ! -x .venv/bin/python ]; then
 fi
 
 .venv/bin/python -m orgassi demo
-IP=$(hostname -I 2>/dev/null | awk '{print $1}')
-echo "OrgaSSI : http://localhost:$PORT$( [ "$HOTE" = 0.0.0.0 ] && [ -n "$IP" ] && echo "  (réseau : http://$IP:$PORT)")"
+if [ "$HOTE" = 0.0.0.0 ]; then
+  IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+  [ -n "$IP" ] && echo "Depuis les autres postes : http://$IP:$PORT"
+fi
 echo "Arrêt : Ctrl+C"
 exec .venv/bin/python -m orgassi.web --hote "$HOTE" --port "$PORT"

@@ -1,5 +1,9 @@
 # Déploiement d'OrgaSSI sur un serveur Linux (Docker)
 
+> Pour une **démo** ou un environnement non pro, inutile de suivre ce guide : une seule commande
+> suffit, voir « Essayer en une commande » dans le [README](README.md). Ce guide décrit
+> l'installation **pérenne et sécurisée** pour l'équipe.
+
 ```
 Postes de l'équipe ──HTTPS──▶ Caddy (reverse proxy, TLS) ──réseau Docker interne──▶ OrgaSSI (gunicorn, non-root)
                                                                                      │
