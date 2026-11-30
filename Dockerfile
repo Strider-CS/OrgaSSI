@@ -36,5 +36,5 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status != 200)"
 
 # 1 processus (stockage fichier + import en mémoire), plusieurs threads ; écritures sérialisées par l'application
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "4", \
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "4", "--no-control-socket", \
      "--access-logfile", "-", "--forwarded-allow-ips", "*", "orgassi.web:creer_app()"]

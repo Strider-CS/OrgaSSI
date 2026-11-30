@@ -10,10 +10,28 @@ mail et l'exporte pour Sekoia.
 - **Historique des versions** : [CHANGELOG.md](CHANGELOG.md).
 - **Signaler une faille** : [SECURITY.md](SECURITY.md). Licence : [MIT](LICENSE).
 
-## Démarrage local (développement)
+## Essayer en une commande (démo, environnement non pro)
+
+Prérequis : Linux / WSL / macOS avec `python3` (≥ 3.10), `curl`, `tar`. Ni Docker, ni droits administrateur.
 
 ```bash
-./lancer.sh     # crée l'environnement et le premier compte si besoin → http://localhost:8501
+curl -fsSL https://raw.githubusercontent.com/Strider-CS/OrgaSSI/main/demo.sh | bash
+```
+
+- Installe dans `~/orgassi-demo`, crée une **équipe d'exemple** et un compte `admin` dont le mot de
+  passe s'affiche une fois, puis ouvre l'outil sur **http://localhost:8501**.
+- Pour une démo depuis d'autres postes : `… | bash -s -- --reseau` (HTTP non chiffré : réseau de confiance uniquement).
+- **Proxy d'entreprise qui inspecte le HTTPS** (erreur de certificat) : ajoutez `-k` à `curl` pour
+  cette commande ; le script détecte le proxy, affiche son certificat et demande confirmation avant
+  de l'utiliser — pour cette installation seulement, sans modifier le système.
+- Relancer plus tard : `~/orgassi-demo/lancer.sh`. Le relancer `demo.sh` met le code à jour sans toucher aux données.
+
+Pour un **serveur d'équipe** (HTTPS, comptes, sauvegardes) : utiliser Docker, voir [DEPLOIEMENT.md](DEPLOIEMENT.md).
+
+## Développement local
+
+```bash
+./lancer.sh     # environnement Python + compte admin si besoin → http://localhost:8501
 ```
 
 Comptes et tâches en ligne de commande :
