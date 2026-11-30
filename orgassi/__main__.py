@@ -8,6 +8,7 @@
     python -m orgassi utilisateur ajouter|mdp|supprimer|liste [identifiant]
     python -m orgassi purger
     python -m orgassi jeton-sekoia
+    python -m orgassi demo            (équipe d'exemple + compte admin si l'installation est vide)
     python -m orgassi interface
 """
 from __future__ import annotations
@@ -39,7 +40,7 @@ def _afficher(planning: dict, alertes: list[dict]) -> None:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="orgassi", description="Planning SOC / BAL")
     p.add_argument("commande", choices=["generer", "verifier", "exporter", "envoyer", "sekoia", "interface",
-                                        "utilisateur", "purger", "jeton-sekoia"])
+                                        "utilisateur", "purger", "jeton-sekoia", "demo"])
     p.add_argument("args", nargs="*", help="utilisateur : action (ajouter|mdp|supprimer|liste) puis identifiant")
     p.add_argument("--semaine", help="ex. 2026-W49 ou une date de la semaine (défaut : semaine prochaine)")
     p.add_argument("--mois", action="store_true", help="envoyer / sekoia : mois entier au lieu de la semaine")
@@ -51,6 +52,9 @@ def main(argv=None) -> int:
 
     if a.commande == "utilisateur":
         return _utilisateur(chemins, a.args)
+
+    if a.commande == "demo":
+        return _demo(chemins)
 
     if a.commande == "purger":
         bilan = securite.purger(chemins, charger_reglages(chemins).retention_mois)
@@ -113,6 +117,26 @@ def main(argv=None) -> int:
         else:
             print(diffusion.envoyer(chemins, lundi, portee, diffusion.destinataires_par_defaut(chemins)))
         return 0
+    return 0
+
+
+EQUIPE_DEMO = ["Alice Martin", "Bruno Petit", "Camille Roux", "David Leroy", "Emma Garnier", "Farid Benali"]
+
+
+def _demo(chemins: Chemins) -> int:
+    """Prépare une installation vide pour une démonstration (sans rien écraser)."""
+    from .config import Membre, charger_equipe, sauver_equipe
+    if not charger_equipe(chemins):
+        sauver_equipe(chemins, [
+            Membre(nom=n, email=f"{n.split()[0].lower()}@exemple.fr") for n in EQUIPE_DEMO])
+        print(f"Équipe d'exemple créée ({len(EQUIPE_DEMO)} personnes fictives).")
+    if not securite.charger_comptes(chemins):
+        mdp = secrets.token_urlsafe(12)
+        securite.definir_compte(chemins, "admin", mdp)
+        securite.auditer(chemins, "cli", "compte_demo")
+        cadre = "─" * 46
+        print(f"\n┌{cadre}┐\n│ Compte créé — notez-le, il ne sera plus affiché │\n"
+              f"│   identifiant  : admin{' ' * 23}│\n│   mot de passe : {mdp:<28}│\n└{cadre}┘\n")
     return 0
 
 
