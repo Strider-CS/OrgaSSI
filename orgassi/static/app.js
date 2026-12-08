@@ -249,7 +249,7 @@ $("#grille").addEventListener("mouseleave", () => { S.survol = null; });
 
 document.addEventListener("keydown", (ev) => {
   const k = ev.key.toLowerCase();
-  const modal = !$("#modale").hidden || !$("#panneau").hidden || !$("#modale-import").hidden || !$("#modale-ratt").hidden || !$("#modale-sekoia").hidden;
+  const modal = !$("#modale").hidden || !$("#panneau").hidden || !$("#modale-import").hidden || !$("#modale-ratt").hidden || !$("#modale-sekoia").hidden || !$("#panneau-idees").hidden;
   if (k === "escape") return fermerTout();
   if (modal || ev.target.matches("input, select, textarea") || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (!S.etat) return;
@@ -285,6 +285,7 @@ function fermerTout() {
   $("#modale-ratt").hidden = true;
   $("#modale-sekoia").hidden = true;
   $("#panneau").hidden = true;
+  $("#panneau-idees").hidden = true;
   $$(".deroulant").forEach((d) => d.classList.remove("ouvert"));
 }
 
@@ -545,6 +546,86 @@ $("#sauver-equipe").onclick = async () => {
     charger(S.sid);
   } catch (e) { toast(e.message, { erreur: true }); }
 };
+
+// --------------------------------------------------------------------------
+// Boîte à idées
+// --------------------------------------------------------------------------
+const IDEES = { donnees: null, filtre: "ouvertes" };
+const TERMINES = ["fait", "refuse"];
+const dateCourte = (iso) => new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+
+async function idees(url = "/api/idees", options) {
+  try {
+    const d = await api(url, options);
+    IDEES.donnees = d;
+    rendreIdees();
+    if (d.message) toast(d.message);
+    return true;
+  } catch (e) { toast(e.message, { erreur: true }); return false; }
+}
+
+$("#btn-idees").onclick = async () => {
+  fermerTout();
+  if (await idees()) {
+    $("#i-cat").innerHTML = Object.entries(IDEES.donnees.categories)
+      .map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+    $("#panneau-idees").hidden = false;
+    $("#i-titre").focus();
+  }
+};
+
+function rendreIdees() {
+  const { idees: liste, categories, statuts } = IDEES.donnees;
+  const f = IDEES.filtre;
+  const vues = liste.filter((i) => f === "toutes" || (f === "terminees") === TERMINES.includes(i.statut));
+  $$("#i-filtre button").forEach((b) => b.classList.toggle("on", b.dataset.filtre === f));
+  $("#liste-idees").innerHTML = vues.map((i) => `
+    <div class="idee statut-${i.statut}" data-id="${i.id}">
+      <button class="vote ${i.ai_vote ? "on" : ""}" data-vote title="${i.ai_vote ? "Retirer mon vote" : "Je soutiens"}">
+        👍<b>${i.nb_votes}</b></button>
+      <div class="idee-corps">
+        <div class="idee-titre">${esc(i.titre)}</div>
+        <div class="idee-meta"><span class="chip">${esc(categories[i.categorie] || i.categorie)}</span>
+          ${esc(i.auteur)} · ${dateCourte(i.cree_le)}</div>
+        ${i.description ? `<div class="idee-desc">${esc(i.description)}</div>` : ""}
+        ${i.reponse ? `<div class="idee-reponse"><b>Réponse :</b> ${esc(i.reponse)}</div>` : ""}
+        <div class="idee-actions">
+          <select data-statut>${Object.entries(statuts).map(([k, v]) =>
+            `<option value="${k}" ${k === i.statut ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+          <button class="btn lien" data-repondre>${i.reponse ? "Modifier la réponse" : "Répondre"}</button>
+          ${i.a_moi ? `<button class="btn lien danger" data-suppr>Supprimer</button>` : ""}
+        </div>
+      </div>
+    </div>`).join("") || `<p class="muted petit vide-idees">Rien ici pour l'instant.</p>`;
+}
+
+$("#f-idee").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const ok = await idees("/api/idees", { method: "POST", body: {
+    titre: $("#i-titre").value, description: $("#i-desc").value, categorie: $("#i-cat").value } });
+  if (ok) { $("#f-idee").reset(); IDEES.filtre = "ouvertes"; rendreIdees(); }
+});
+$("#i-filtre").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-filtre]");
+  if (b) { IDEES.filtre = b.dataset.filtre; rendreIdees(); }
+});
+$("#liste-idees").addEventListener("click", (ev) => {
+  const carte = ev.target.closest(".idee");
+  if (!carte) return;
+  const id = carte.dataset.id;
+  const i = IDEES.donnees.idees.find((x) => String(x.id) === id);
+  if (ev.target.closest("[data-vote]")) idees(`/api/idees/${id}/vote`, { method: "POST" });
+  else if (ev.target.closest("[data-suppr]")) {
+    if (confirm(`Supprimer « ${i.titre} » ?`)) idees(`/api/idees/${id}`, { method: "DELETE" });
+  } else if (ev.target.closest("[data-repondre]")) {
+    const r = prompt("Réponse (vide pour effacer) :", i.reponse || "");
+    if (r !== null) idees(`/api/idees/${id}`, { method: "PUT", body: { reponse: r } });
+  }
+});
+$("#liste-idees").addEventListener("change", (ev) => {
+  if (!ev.target.matches("[data-statut]")) return;
+  idees(`/api/idees/${ev.target.closest(".idee").dataset.id}`, { method: "PUT", body: { statut: ev.target.value } });
+});
 
 // --------------------------------------------------------------------------
 // Toast

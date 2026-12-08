@@ -7,6 +7,7 @@ par un SSO d'entreprise plus tard (l'identité viendrait alors du reverse proxy)
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -129,6 +130,25 @@ def cle_secrete(ch: Chemins) -> str:
 def jeton_sekoia_valide(fourni: str | None) -> bool:
     attendu = os.environ.get("ORGASSI_SEKOIA_TOKEN", "")
     return bool(attendu) and len(attendu) >= 32 and bool(fourni) and hmac.compare_digest(fourni, attendu)
+
+
+def ip_sekoia_autorisee(ip: str | None) -> bool:
+    """Adresses autorisées sur l'API Sekoia (ORGASSI_SEKOIA_IPS : IP ou réseaux CIDR séparés par
+    des virgules, typiquement l'adresse du local runner). Variable vide = pas de filtrage."""
+    liste = [x.strip() for x in os.environ.get("ORGASSI_SEKOIA_IPS", "").split(",") if x.strip()]
+    if not liste:
+        return True
+    try:
+        adresse = ipaddress.ip_address(ip or "")
+    except ValueError:
+        return False
+    for reseau in liste:
+        try:
+            if adresse in ipaddress.ip_network(reseau, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 # --------------------------------------------------------------------------- #

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 import threading
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -17,7 +17,7 @@ from .config import (JOURS, ROLES, TYPES_PREFERENCE, Chemins, Membre, Preference
 from .export import en_csv, en_excel
 from .horoquartz import FormatInconnu, lire_pdf
 from .import_absences import ajouter_membres, apercu, appliquer, en_dict
-from . import diffusion, rattrapage, securite, sekoia
+from . import diffusion, idees, rattrapage, securite, sekoia
 from .notification import executer_envoi, messagerie, preparer_envoi
 from .planificateur import charges_semaine, verifier
 from .service import contexte, generer_semaine, modifier_cellule
@@ -86,6 +86,8 @@ def creer_app(chemins: Chemins | None = None, cookie_secure: bool | None = None)
         if request.endpoint in ROUTES_PUBLIQUES:
             return None
         if request.endpoint and request.endpoint.startswith("sekoia_v1"):
+            if not securite.ip_sekoia_autorisee(request.remote_addr):
+                return jsonify({"erreur": "Adresse non autorisée"}), 403
             jeton = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
             if not securite.jeton_sekoia_valide(jeton):
                 return jsonify({"erreur": "Jeton invalide"}), 401
@@ -344,6 +346,73 @@ def creer_app(chemins: Chemins | None = None, cookie_secure: bool | None = None)
     def api_sekoia_v1_aujourdhui():
         j = sekoia.construire(ch, date.today(), date.today())["jours"]
         return jsonify(j[0] if j else {"date": date.today().isoformat(), "statut": "week-end"})
+
+    @app.get("/api/sekoia/v1/maintenant", endpoint="sekoia_v1_maintenant")
+    def api_sekoia_v1_maintenant():
+        instant = None
+        if request.args.get("a"):
+            try:
+                # « + » non encodé dans l'URL devient une espace : on le restitue
+                instant = datetime.fromisoformat(request.args["a"].strip().replace(" ", "+"))
+            except ValueError:
+                return jsonify({"erreur": "Instant invalide (ISO 8601, ex. 2026-12-08T10:30:00+01:00)."}), 400
+            if instant.tzinfo is None:
+                return jsonify({"erreur": "Préciser le fuseau (ex. +01:00 ou Z)."}), 400
+        return jsonify(sekoia.maintenant(ch, instant))
+
+    # ------------------------------------------------------------------ #
+    # Boîte à idées
+    def _idees_json():
+        moi = utilisateur()
+        return {"idees": [{**i, "nb_votes": len(i.get("votes", [])), "ai_vote": moi in i.get("votes", []),
+                           "a_moi": i["auteur"] == moi} for i in idees.lister(ch)],
+                "categories": idees.CATEGORIES, "statuts": idees.STATUTS}
+
+    @app.get("/api/idees")
+    def api_idees():
+        return jsonify(_idees_json())
+
+    @app.post("/api/idees")
+    def api_idee_ajout():
+        d = request.get_json(silent=True) or {}
+        try:
+            i = idees.ajouter(ch, utilisateur(), d.get("titre"), d.get("description"),
+                              d.get("categorie") or "amelioration")
+        except ValueError as e:
+            return jsonify({"erreur": str(e)}), 400
+        audit("idee_ajoutee", idee=i["id"])
+        return jsonify({**_idees_json(), "message": "Merci, idée enregistrée."})
+
+    @app.post("/api/idees/<int:ident>/vote")
+    def api_idee_vote(ident):
+        try:
+            idees.voter(ch, ident, utilisateur())
+        except KeyError:
+            return jsonify({"erreur": "Idée introuvable."}), 404
+        return jsonify(_idees_json())
+
+    @app.put("/api/idees/<int:ident>")
+    def api_idee_maj(ident):
+        d = request.get_json(silent=True) or {}
+        try:
+            idees.modifier(ch, ident, utilisateur(), d.get("statut"), d.get("reponse"))
+        except KeyError:
+            return jsonify({"erreur": "Idée introuvable."}), 404
+        except ValueError as e:
+            return jsonify({"erreur": str(e)}), 400
+        audit("idee_modifiee", idee=ident, statut=d.get("statut"))
+        return jsonify({**_idees_json(), "message": "Idée mise à jour."})
+
+    @app.delete("/api/idees/<int:ident>")
+    def api_idee_suppr(ident):
+        try:
+            idees.supprimer(ch, ident, utilisateur())
+        except KeyError:
+            return jsonify({"erreur": "Idée introuvable."}), 404
+        except PermissionError as e:
+            return jsonify({"erreur": str(e)}), 403
+        audit("idee_supprimee", idee=ident)
+        return jsonify({**_idees_json(), "message": "Idée supprimée."})
 
     # ------------------------------------------------------------------ #
     # Mail d'organisation à l'équipe

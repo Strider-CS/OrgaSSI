@@ -6,9 +6,12 @@
 
 ```
 Postes de l'équipe ──HTTPS──▶ Caddy (reverse proxy, TLS) ──réseau Docker interne──▶ OrgaSSI (gunicorn, non-root)
-                                                                                     │
-Sekoia (custom app) ──HTTPS + jeton lecture seule──▶ /api/sekoia/v1/...             ▼
-                                                                              ./data (volume)
+                                ▲                                                    │
+Local runner Sekoia ──HTTPS + jeton lecture seule (/api/sekoia/v1/...)              ▼
+(autre machine, réseau interne)                                               ./data (volume)
+        │ connexion sortante uniquement
+        ▼
+Sekoia (cloud) : playbooks
 ```
 
 ## Prérequis
@@ -24,7 +27,7 @@ Sekoia (custom app) ──HTTPS + jeton lecture seule──▶ /api/sekoia/v1/..
 ```bash
 sudo mkdir -p /opt/orgassi && sudo chown "$USER" /opt/orgassi
 git clone <url-du-depot> /opt/orgassi && cd /opt/orgassi
-git checkout v1.0.0                       # toujours déployer une version taguée
+git checkout v1.2.0                       # toujours déployer une version taguée
 
 # Proxy d'entreprise avec inspection TLS : déposer le certificat racine (.crt) dans certs/ca/
 # avant le build, sinon l'installation des dépendances échoue.
@@ -63,17 +66,46 @@ Puis ouvrir `https://<ORGASSI_DOMAINE>`.
   `docker compose restart orgassi`.
 - `.env` : secrets (clé de session, jeton Sekoia, mot de passe SMTP). Jamais dans Git.
 
-### API Sekoia
+### Intégration Sekoia (local runner)
 
-```bash
-docker compose run --rm orgassi python -m orgassi jeton-sekoia   # génère un jeton
-# le mettre dans .env (ORGASSI_SEKOIA_TOKEN=...) puis :
-docker compose up -d
-```
+OrgaSSI n'est **jamais exposé à Internet** : les playbooks Sekoia l'interrogent au travers d'un
+[local runner](https://docs.sekoia.com/xdr/features/automate/playbooks-on-premises/) installé sur
+une **autre machine** du réseau interne. Le runner ne fait que des connexions sortantes vers
+Sekoia ; c'est lui qui appelle l'API d'OrgaSSI. OrgaSSI fournit l'information (qui est de SOC / BAL,
+quand) ; **l'attribution des alertes et les évènements Outlook sont faits par les playbooks**.
 
-Le jeton ne donne accès qu'à `/api/sekoia/v1/*`, en lecture. Le stocker dans les secrets de la
-custom app Sekoia ; le renouveler en cas de doute (nouveau jeton + `docker compose up -d`).
-Sekoia doit pouvoir joindre le serveur (exposition contrôlée ou agent on-premise).
+1. **Jeton** (accès en lecture seule à `/api/sekoia/v1/*` uniquement) :
+   ```bash
+   docker compose run --rm orgassi python -m orgassi jeton-sekoia
+   ```
+   Le mettre dans `.env` (`ORGASSI_SEKOIA_TOKEN=…`) et dans les secrets du playbook / module.
+2. **Filtrage par adresse** : dans `.env`, `ORGASSI_SEKOIA_IPS=<IP du runner>` (le jeton seul ne
+   suffit alors plus : il faut aussi venir du runner).
+3. `docker compose up -d` pour appliquer.
+4. **Côté runner** : il doit résoudre `ORGASSI_DOMAINE`, joindre le serveur en 443, et faire
+   confiance à son certificat (certificat d'entreprise, ou racine de Caddy dans le bundle CA
+   personnalisé du runner). Test depuis la machine du runner :
+   ```bash
+   curl -H "Authorization: Bearer <jeton>" https://<ORGASSI_DOMAINE>/api/sekoia/v1/maintenant
+   ```
+
+Points d'accès (JSON, format détaillé en tête de [`orgassi/sekoia.py`](orgassi/sekoia.py)) :
+
+| Requête | Usage type dans un playbook |
+|---|---|
+| `GET /api/sekoia/v1/maintenant` (option `?a=<instant ISO 8601>`) | Déclencheur « Alert created » → à qui attribuer ? `en_service`, `soc`, `bal` (`nom`, `email`, `sekoia_id`) ; hors service : `raison` = `hors_horaires`, `week-end`, `ferie`, `non_planifie` ou `pas_de_soc` |
+| `GET /api/sekoia/v1/aujourdhui` | Récapitulatif du jour (SOC, BAL, disponibles, absents) |
+| `GET /api/sekoia/v1/planning?du=AAAA-MM-JJ&au=…` (93 jours max) | Déclencheur Cron (ex. vendredi) → évènements Outlook : pour chaque jour, `soc` / `bal` et `creneau` (`debut`, `fin` avec fuseau) |
+
+Exemples de playbooks :
+
+- **Attribution des alertes** : *Alert created* → action HTTP `GET …/maintenant` (sur le runner)
+  → si `en_service`, attribuer l'alerte à `soc.sekoia_id` ; sinon, règle de repli (nuit, week-end…).
+- **Calendrier** : *Cron* hebdomadaire → `GET …/planning?du=<lundi>&au=<vendredi>` → pour chaque
+  jour, créer l'évènement Outlook « SOC » / « BAL » de `creneau.debut` à `creneau.fin`.
+
+Renseigner l'**identifiant Sekoia** et l'**email** de chacun dans 👥 Équipe. Renouveler le jeton en
+cas de doute (nouveau jeton dans `.env` et dans Sekoia, puis `docker compose up -d`).
 
 ## Mise à jour
 
