@@ -2,7 +2,27 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; versions [SemVer](https://semver.org/lang/fr/).
 
-## [1.1.0] — 2026-11-30
+## [1.2.0] — 2026-12-08
+
+### Ajouté
+- Intégration Sekoia par **local runner** : OrgaSSI reste sur le réseau interne, les playbooks
+  l'interrogent via le runner (autre machine) puis attribuent les alertes et créent les évènements Outlook.
+  - `GET /api/sekoia/v1/maintenant` : qui est de SOC / BAL à cet instant, ou pourquoi personne
+    (hors horaires, week-end, férié, non planifié).
+  - Horaires de chaque créneau (`creneau.debut` / `creneau.fin`, avec fuseau) dans l'export et l'API planning.
+  - `ORGASSI_SEKOIA_IPS` : API Sekoia limitée à l'adresse du runner, en plus du jeton.
+- **💡 Idées** : boîte à idées de l'équipe (propositions, votes, statut, réponse).
+- `scripts/verifier-installation.sh` : contrôle d'une installation (DNS, redirection HTTPS,
+  certificat, en-têtes de sécurité, accès protégés, droits des fichiers, sauvegarde).
+
+### Modifié
+- DEPLOIEMENT.md réécrit pas à pas : demandes à l'informatique (VM, nom DNS, certificat, flux),
+  durcissement de la VM, installation de Docker (proxy compris), certificat de la PKI d'entreprise,
+  ouverture aux postes, checklist de conformité (RGPD, accès, exploitation).
+- Certificat HTTPS choisi dans `.env` (`ORGASSI_TLS`) : plus besoin de modifier le `Caddyfile`.
+  Journaux d'accès HTTPS activés. La CI valide la configuration du reverse proxy.
+
+ — 2026-11-30
 
 ### Ajouté
 - `demo.sh` : récupérer et lancer l'outil en une commande, sans Docker ni droits administrateur ;

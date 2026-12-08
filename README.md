@@ -6,7 +6,8 @@ des congés (import Horoquartz), des jours fériés et des préférences ; diffu
 mail et l'exporte pour Sekoia.
 
 - **Utilisation** : ce fichier.
-- **Installation sur un serveur** : [DEPLOIEMENT.md](DEPLOIEMENT.md).
+- **Installation en production** (VM Linux + Docker, adresse `https://orgassi.<domaine>`, checklist
+  de conformité) : [DEPLOIEMENT.md](DEPLOIEMENT.md).
 - **Historique des versions** : [CHANGELOG.md](CHANGELOG.md).
 - **Signaler une faille** : [SECURITY.md](SECURITY.md). Licence : [MIT](LICENSE).
 
@@ -26,7 +27,8 @@ curl -fsSL https://raw.githubusercontent.com/Strider-CS/OrgaSSI/main/demo.sh | b
   de l'utiliser — pour cette installation seulement, sans modifier le système.
 - Relancer plus tard : `~/orgassi-demo/lancer.sh`. Le relancer `demo.sh` met le code à jour sans toucher aux données.
 
-Pour un **serveur d'équipe** (HTTPS, comptes, sauvegardes) : utiliser Docker, voir [DEPLOIEMENT.md](DEPLOIEMENT.md).
+Pour la **production** (VM, nom DNS et certificat d'entreprise, comptes, sauvegardes, conformité) :
+suivre [DEPLOIEMENT.md](DEPLOIEMENT.md) étape par étape.
 
 ## Développement local
 
@@ -65,6 +67,8 @@ Un seul écran : la **grille équipe × jours** de la semaine.
 - **📥 Horoquartz** : import des absences depuis le PDF eTemptation (voir plus bas).
 - **👥 Équipe** : membres, emails, nom Horoquartz, identifiant Sekoia, jours non travaillés, préférences.
 - **⬇ Exporter** : Excel, CSV, et **Pour Sekoia…** (JSON / CSV).
+- **💡 Idées** : boîte à idées de l'équipe sur l'outil (amélioration, bug, nouvelle fonctionnalité) ;
+  chacun vote 👍, suit le statut (nouveau → à l'étude → prévu → fait / refusé) et peut répondre.
 
 ## Règles de planification
 
@@ -96,12 +100,15 @@ Fichier `orgassi_planning_<semaine|mois>.json` : pour chaque jour ouvré, la per
 (destinataire des alertes et cases), la BAL, les disponibles et les absents, avec email et
 identifiant Sekoia. Format décrit en tête de [`orgassi/sekoia.py`](orgassi/sekoia.py).
 
-Une **API en lecture seule** est aussi disponible pour la custom app Sekoia (jeton dédié, voir
-DEPLOIEMENT.md) :
+Une **API en lecture seule** est aussi disponible pour les **playbooks Sekoia**, appelée par le
+**local runner** depuis le réseau interne (jeton dédié et filtrage par adresse, voir
+[DEPLOIEMENT.md](DEPLOIEMENT.md#intégration-sekoia-local-runner)). OrgaSSI dit *qui* et *quand* ;
+les playbooks attribuent les alertes et créent les évènements Outlook.
 
 ```
-GET /api/sekoia/v1/aujourdhui                      Authorization: Bearer <jeton>
-GET /api/sekoia/v1/planning?du=AAAA-MM-JJ&au=…     (93 jours max)
+GET /api/sekoia/v1/maintenant                      Authorization: Bearer <jeton>   (qui est de service ?)
+GET /api/sekoia/v1/aujourdhui
+GET /api/sekoia/v1/planning?du=AAAA-MM-JJ&au=…     (93 jours max, avec horaires de chaque créneau)
 ```
 
 ## Sécurité et données personnelles
@@ -122,13 +129,14 @@ GET /api/sekoia/v1/planning?du=AAAA-MM-JJ&au=…     (93 jours max)
 | `orgassi/service.py`, `rattrapage.py` | Actions métier (cases, génération, indisponibilité soudaine) |
 | `orgassi/horoquartz.py`, `import_absences.py` | Lecture du PDF eTemptation et import des absences |
 | `orgassi/diffusion.py`, `notification.py` | Mail d'organisation, suivi de diffusion, transports (dossier / SMTP) |
-| `orgassi/sekoia.py` | Export JSON / CSV pour Sekoia |
+| `orgassi/sekoia.py` | Export JSON / CSV et API pour Sekoia (local runner) |
+| `orgassi/idees.py` | Boîte à idées de l'équipe |
 | `orgassi/securite.py` | Comptes, limitation des tentatives, jeton Sekoia, audit, purge RGPD |
 | `orgassi/web.py`, `orgassi/static/` | Serveur web (API JSON) et interface |
 | `orgassi/config.py`, `stockage.py` | Configuration et stockage fichiers |
 
 Données d'une installation (dossier `ORGASSI_DIR`) : `config.yaml`, `donnees/` (équipe, absences,
-plannings, comptes, audit), `sortie/` (exports, mails en mode test).
+plannings, comptes, idées, audit), `sortie/` (exports, mails en mode test).
 
 ## Contribuer
 

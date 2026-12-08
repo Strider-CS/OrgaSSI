@@ -22,6 +22,7 @@
     <button class="btn soudain" id="btn-ratt" title="Quelqu'un est indisponible au dernier moment : le remplacer">⚡ Indispo soudaine</button>
     <button class="btn" id="btn-import" title="Importer les absences depuis l'export PDF eTemptation">📥 Horoquartz</button>
     <button class="btn" id="btn-equipe">👥 Équipe</button>
+    <button class="btn" id="btn-idees" title="Proposer une amélioration de l'outil, voter pour celles des autres">💡 Idées</button>
     <div class="session"><span id="moi" class="muted"></span>
       <button class="btn lien" id="btn-logout" title="Se déconnecter">Déconnexion</button></div>
   </header>
@@ -88,6 +89,30 @@
       <button class="btn" data-fermer>Annuler</button>
       <button class="btn primaire" id="sauver-equipe">Enregistrer</button>
     </div>
+  </aside>
+
+  <!-- Boîte à idées -->
+  <aside id="panneau-idees" class="panneau" hidden>
+    <div class="panneau-tete">
+      <h2>💡 Idées d'amélioration</h2>
+      <button class="btn icone" data-fermer>✕</button>
+    </div>
+    <p class="muted petit">Une gêne, un bug, une envie ? Proposez-la ; votez (👍) pour celles qui vous parlent.
+      Les plus demandées remontent en tête.</p>
+    <form id="f-idee" class="f-idee">
+      <input id="i-titre" maxlength="120" placeholder="Votre idée en une phrase" required>
+      <textarea id="i-desc" maxlength="2000" rows="3" placeholder="Détails (facultatif) : le besoin, un exemple…"></textarea>
+      <div class="f-idee-pied">
+        <select id="i-cat"></select>
+        <button class="btn primaire" type="submit">Proposer</button>
+      </div>
+    </form>
+    <div class="segment" id="i-filtre">
+      <button data-filtre="ouvertes" class="on">En cours</button>
+      <button data-filtre="terminees">Terminées</button>
+      <button data-filtre="toutes">Toutes</button>
+    </div>
+    <div id="liste-idees"></div>
   </aside>
 
   <!-- Mail d'organisation -->

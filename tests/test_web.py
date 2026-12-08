@@ -191,3 +191,57 @@ def test_export_sekoia(client):
     assert any("sans planning" in m for m in res["manques"])
     csv = client.get(f"/api/semaine/{SID}/sekoia.csv?portee=mois").data.decode("utf-8-sig")
     assert csv.splitlines()[0] == "date;statut;role;nom;email;sekoia_id;absents"
+
+
+def test_api_local_runner(client, monkeypatch):
+    jeton = "j" * 40
+    monkeypatch.setenv("ORGASSI_SEKOIA_TOKEN", jeton)
+    client.post(f"/api/semaine/{SID}/proposer", json={"mode": "tout"})
+    runner = client.application.test_client()  # pas de session : uniquement le jeton
+    auth = {"Authorization": f"Bearer {jeton}"}
+
+    assert runner.get("/api/sekoia/v1/maintenant").status_code == 401
+    r = runner.get("/api/sekoia/v1/maintenant?a=2026-12-01T10:30:00+01:00", headers=auth).get_json()
+    assert r["format"] == "orgassi-maintenant" and r["en_service"] is True and r["raison"] is None
+    assert r["soc"]["nom"] in NOMS and r["soc"]["email"].endswith("@x.fr")
+    assert r["jour"]["creneau"] == {"debut": "2026-12-01T07:00:00+01:00", "fin": "2026-12-01T19:00:00+01:00"}
+
+    def raison(instant):
+        return runner.get(f"/api/sekoia/v1/maintenant?a={instant}", headers=auth).get_json()["raison"]
+    assert raison("2026-12-01T19:00:00%2B01:00") == "hors_horaires"
+    assert raison("2026-12-01T05:59:00Z") == "hors_horaires"      # 06:59 à Paris
+    assert raison("2026-12-05T10:00:00%2B01:00") == "week-end"
+    assert raison("2026-12-25T10:00:00%2B01:00") == "ferie"
+    assert raison("2026-12-08T10:00:00%2B01:00") == "non_planifie"
+    assert runner.get("/api/sekoia/v1/maintenant?a=2026-12-01T10:30", headers=auth).status_code == 400
+
+    # Filtrage par adresse (adresse du local runner)
+    monkeypatch.setenv("ORGASSI_SEKOIA_IPS", "10.1.2.3, 192.168.50.0/24")
+    assert runner.get("/api/sekoia/v1/maintenant", headers=auth).status_code == 403  # 127.0.0.1
+    ok = runner.get("/api/sekoia/v1/maintenant", headers=auth, environ_base={"REMOTE_ADDR": "192.168.50.7"})
+    assert ok.status_code == 200
+
+
+def test_boite_a_idees(client):
+    d = client.get("/api/idees").get_json()
+    assert d["idees"] == [] and "bug" in d["categories"]
+    assert client.post("/api/idees", json={"titre": "x"}).status_code == 400
+    d = client.post("/api/idees", json={"titre": "Vue mensuelle", "description": "Voir le mois", "categorie": "fonctionnalite"}).get_json()
+    i = d["idees"][0]
+    assert i["auteur"] == "testeur" and i["nb_votes"] == 1 and i["ai_vote"] and i["a_moi"]
+    client.post("/api/idees", json={"titre": "Autre idée"})
+    # retirer son vote : l'idée la plus soutenue passe en tête
+    d = client.post(f"/api/idees/{i['id']}/vote").get_json()
+    assert [x["titre"] for x in d["idees"]] == ["Autre idée", "Vue mensuelle"]
+    d = client.put(f"/api/idees/{i['id']}", json={"statut": "fait", "reponse": "Livré en 1.2"}).get_json()
+    fait = next(x for x in d["idees"] if x["id"] == i["id"])
+    assert fait["statut"] == "fait" and fait["reponse"] == "Livré en 1.2" and d["idees"][-1]["id"] == i["id"]
+    assert client.put(f"/api/idees/{i['id']}", json={"statut": "?"}).status_code == 400
+    assert client.post("/api/idees/999/vote").status_code == 404
+
+    # seul l'auteur supprime
+    from orgassi import idees
+    autre = idees.ajouter(client.ch, "quelqu_un", "Son idée")
+    assert client.delete(f"/api/idees/{autre['id']}").status_code == 403
+    assert client.delete(f"/api/idees/{i['id']}").status_code == 200
+    assert "idee_supprimee" in (client.ch.donnees / "audit.log").read_text()

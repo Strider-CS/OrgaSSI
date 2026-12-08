@@ -10,6 +10,7 @@ Format JSON (version 1), pensé pour être lu par un playbook / module Sekoia :
   "jours": [{
      "date": "AAAA-MM-JJ", "statut": "planifie" | "non_planifie" | "ferie",
      "ferie": null | "Noël",
+     "creneau": {"debut": "AAAA-MM-JJT07:00:00+01:00", "fin": "…T19:00:00+01:00"},  ← évènements Outlook
      "soc": null | {"nom", "email", "sekoia_id"},     ← destinataire des alertes + cases
      "bal": null | {"nom", "email", "sekoia_id"},
      "disponibles": [{"nom", "email", "sekoia_id"}],    ← repli si le SOC du jour manque
@@ -18,18 +19,37 @@ Format JSON (version 1), pensé pour être lu par un playbook / module Sekoia :
 }
 
 Seuls les jours ouvrés (lundi → vendredi) sont exportés.
+
+« Qui est de service maintenant ? » (format orgassi-maintenant, version 1), pour un playbook
+déclenché à chaque alerte, via le local runner :
+
+{
+  "format": "orgassi-maintenant", "version": 1, "instant": "…", "fuseau": "Europe/Paris",
+  "en_service": true | false,
+  "raison": null | "week-end" | "ferie" | "hors_horaires" | "non_planifie" | "pas_de_soc",
+  "soc": null | {"nom", "email", "sekoia_id"},     ← renseigné seulement si en_service
+  "bal": null | {"nom", "email", "sekoia_id"},
+  "jour": null | { …jour au format ci-dessus… }     ← pour un repli éventuel (disponibles)
+}
 """
 from __future__ import annotations
 
 import csv
 import io
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from . import stockage
 from .config import Chemins, charger_absences, charger_equipe, charger_reglages
 from .diffusion import periode as periode_diffusion
 from .jours_feries import ferie as nom_ferie
+
+
+def _creneau(j: date, reglages) -> tuple[datetime, datetime]:
+    tz = ZoneInfo(reglages.fuseau)
+    return (datetime.combine(j, time.fromisoformat(reglages.heure_debut), tz),
+            datetime.combine(j, time.fromisoformat(reglages.heure_fin), tz))
 
 
 def construire(chemins: Chemins, du: date, au: date) -> dict:
@@ -66,6 +86,8 @@ def construire(chemins: Chemins, du: date, au: date) -> dict:
                 "date": j.isoformat(),
                 "statut": "ferie" if fer else ("planifie" if jd and (soc or bal) else "non_planifie"),
                 "ferie": fer,
+                "creneau": None if fer else dict(zip(("debut", "fin"), (
+                    h.isoformat(timespec="seconds") for h in _creneau(j, reglages)))),
                 "soc": fiche.get(soc) if soc and not fer else None,
                 "bal": fiche.get(bal) if bal and not fer else None,
                 "disponibles": [] if fer else dispo,
@@ -83,6 +105,31 @@ def construire(chemins: Chemins, du: date, au: date) -> dict:
         "equipe": [{**fiche[m.nom], "actif": m.actif} for m in membres],
         "jours": jours,
     }
+
+
+def maintenant(chemins: Chemins, instant: datetime | None = None) -> dict:
+    """Personnes de service à un instant donné (par défaut : maintenant)."""
+    reglages = charger_reglages(chemins)
+    t = (instant or datetime.now(ZoneInfo(reglages.fuseau))).astimezone(ZoneInfo(reglages.fuseau))
+    jours = construire(chemins, t.date(), t.date())["jours"]
+    jour = jours[0] if jours else None
+    debut, fin = _creneau(t.date(), reglages)
+    res = {"format": "orgassi-maintenant", "version": 1, "instant": t.isoformat(timespec="seconds"),
+           "fuseau": reglages.fuseau, "en_service": False, "raison": None, "soc": None, "bal": None,
+           "jour": jour}
+    if not jour:
+        res["raison"] = "week-end"
+    elif jour["statut"] == "ferie":
+        res["raison"] = "ferie"
+    elif not debut <= t < fin:
+        res["raison"] = "hors_horaires"
+    elif jour["statut"] == "non_planifie":
+        res["raison"] = "non_planifie"
+    elif not jour["soc"]:
+        res["raison"] = "pas_de_soc"
+    else:
+        res.update(en_service=True, soc=jour["soc"], bal=jour["bal"])
+    return res
 
 
 def bornes(lundi: date, portee: str) -> tuple[date, date, str]:
