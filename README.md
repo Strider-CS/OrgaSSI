@@ -6,7 +6,8 @@ des congés (import Horoquartz), des jours fériés et des préférences ; diffu
 mail et l'exporte pour Sekoia.
 
 - **Utilisation** : ce fichier.
-- **Installation sur un serveur** : [DEPLOIEMENT.md](DEPLOIEMENT.md).
+- **Installation en production** (VM Linux + Docker, adresse `https://orgassi.<domaine>`, checklist
+  de conformité) : [DEPLOIEMENT.md](DEPLOIEMENT.md).
 - **Historique des versions** : [CHANGELOG.md](CHANGELOG.md).
 - **Signaler une faille** : [SECURITY.md](SECURITY.md). Licence : [MIT](LICENSE).
 
@@ -26,7 +27,8 @@ curl -fsSL https://raw.githubusercontent.com/Strider-CS/OrgaSSI/main/demo.sh | b
   de l'utiliser — pour cette installation seulement, sans modifier le système.
 - Relancer plus tard : `~/orgassi-demo/lancer.sh`. Le relancer `demo.sh` met le code à jour sans toucher aux données.
 
-Pour un **serveur d'équipe** (HTTPS, comptes, sauvegardes) : utiliser Docker, voir [DEPLOIEMENT.md](DEPLOIEMENT.md).
+Pour la **production** (VM, nom DNS et certificat d'entreprise, comptes, sauvegardes, conformité) :
+suivre [DEPLOIEMENT.md](DEPLOIEMENT.md) étape par étape.
 
 ## Développement local
 

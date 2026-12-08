@@ -1,14 +1,22 @@
-# Reverse proxy HTTPS devant OrgaSSI
+# Reverse proxy HTTPS devant OrgaSSI — se règle dans .env, ce fichier n'a pas à être modifié.
+#   ORGASSI_DOMAINE : nom DNS de l'outil (ex. orgassi.mon-entreprise.local)
+#   ORGASSI_TLS     : certificat utilisé
+#     - « /certs/orgassi.crt /certs/orgassi.key » : certificat de la PKI d'entreprise (recommandé),
+#       fichiers déposés dans certs/tls/ ;
+#     - « internal » (défaut) : autorité interne de Caddy (avertissement des navigateurs tant que
+#       sa racine n'est pas déployée sur les postes).
+# Le port 80 redirige automatiquement vers HTTPS.
 {$ORGASSI_DOMAINE} {
-	# Certificat : par défaut, autorité interne de Caddy (avertissement navigateur tant que sa racine
-	# n'est pas déployée sur les postes). Avec un certificat d'entreprise, remplacer par :
-	#   tls /certs/orgassi.crt /certs/orgassi.key
-	tls internal
+	tls {$ORGASSI_TLS:internal}
 
 	encode gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
+	}
+	log {
+		output stdout
+		format json
 	}
 	reverse_proxy orgassi:8000
 }

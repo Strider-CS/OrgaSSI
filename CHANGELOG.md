@@ -12,6 +12,15 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; versions [Se
   - Horaires de chaque créneau (`creneau.debut` / `creneau.fin`, avec fuseau) dans l'export et l'API planning.
   - `ORGASSI_SEKOIA_IPS` : API Sekoia limitée à l'adresse du runner, en plus du jeton.
 - **💡 Idées** : boîte à idées de l'équipe (propositions, votes, statut, réponse).
+- `scripts/verifier-installation.sh` : contrôle d'une installation (DNS, redirection HTTPS,
+  certificat, en-têtes de sécurité, accès protégés, droits des fichiers, sauvegarde).
+
+### Modifié
+- DEPLOIEMENT.md réécrit pas à pas : demandes à l'informatique (VM, nom DNS, certificat, flux),
+  durcissement de la VM, installation de Docker (proxy compris), certificat de la PKI d'entreprise,
+  ouverture aux postes, checklist de conformité (RGPD, accès, exploitation).
+- Certificat HTTPS choisi dans `.env` (`ORGASSI_TLS`) : plus besoin de modifier le `Caddyfile`.
+  Journaux d'accès HTTPS activés. La CI valide la configuration du reverse proxy.
 
  — 2026-11-30
 
