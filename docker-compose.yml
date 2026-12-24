@@ -23,7 +23,7 @@ services:
     # Aucun port publié : seul le reverse proxy y accède.
 
   caddy:
-    image: caddy:2.8-alpine
+    image: caddy:2.11-alpine
     restart: unless-stopped
     # Seules les variables utiles au proxy : aucun secret de l'application dans ce conteneur exposé
     environment:
