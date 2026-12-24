@@ -40,7 +40,8 @@ Comptes et tâches en ligne de commande :
 
 ```bash
 .venv/bin/python -m orgassi utilisateur ajouter|mdp|supprimer|liste [identifiant]
-.venv/bin/python -m orgassi generer  [--semaine 2026-W49]          # défaut : semaine prochaine
+.venv/bin/python -m orgassi generer  [--semaine 2026-W49] [--tout] # complète la semaine (défaut : la prochaine) ; --tout repropose
+.venv/bin/python -m orgassi verifier-config                        # contrôle config.yaml et les données (ligne fautive)
 .venv/bin/python -m orgassi verifier | exporter
 .venv/bin/python -m orgassi envoyer  [--mois] [--simulation]       # mail d'organisation
 .venv/bin/python -m orgassi sekoia   [--mois]                      # export JSON pour Sekoia
@@ -52,13 +53,16 @@ Comptes et tâches en ligne de commande :
 Un seul écran : la **grille équipe × jours** de la semaine.
 
 - **Clic sur une case** → SOC / BAL / Libre, ou « Absent(e) » avec motif et date de fin.
-- **Clavier** : survoler une case puis `S` (SOC), `B` (BAL), `Suppr` (libérer), `A` (absence) ;
-  `←` / `→` pour changer de semaine, `Échap` pour fermer.
+- **Clavier** : survoler une case (ou l'atteindre avec `Tab` puis les flèches) et taper `S` (SOC),
+  `B` (BAL), `Suppr` (libérer), `A` (absence) ; `Entrée` ouvre le menu de la case ;
+  `←` / `→` hors de la grille pour changer de semaine, `Échap` pour fermer.
+- **Annuler** : chaque modification (case, proposition, import) peut être annulée depuis le message de confirmation.
 - Attribuer quelqu'un sur un créneau déjà pris **remplace** l'ancien titulaire.
 - **⚙ Proposer** : « Compléter les cases vides » (garde vos choix) ou « Tout reproposer ».
 - En-tête de colonne : couverture du jour ; colonnes de droite : charge de la semaine et cumul
   SOC · BAL sur la fenêtre d'équité.
-- **✉ Mail à l'équipe** : organisation de la **semaine** ou du **mois**, avec aperçu avant envoi.
+- **✉ Mail à l'équipe** : organisation de la **semaine** ou du **mois**, avec aperçu avant envoi ;
+  l'envoi est refusé sans planning et signale les cases vides.
   Après envoi, toute modification est signalée et le mail suivant est un « [Mise à jour] » qui met
   en évidence les changements. (Invitations Outlook par créneau : `messagerie.invitations: true`.)
 - **⚡ Indispo soudaine** (ou depuis une case SOC/BAL) : marque la personne absente, propose un
@@ -67,6 +71,8 @@ Un seul écran : la **grille équipe × jours** de la semaine.
 - **📥 Horoquartz** : import des absences depuis le PDF eTemptation (voir plus bas).
 - **👥 Équipe** : membres, emails, nom Horoquartz, identifiant Sekoia, jours non travaillés, préférences.
 - **⬇ Exporter** : Excel, CSV, et **Pour Sekoia…** (JSON / CSV).
+- **Brouillon automatique** : à partir du jeudi, la semaine suivante est préparée (non envoyée)
+  si personne ne l'a fait, pour que Sekoia ait toujours une semaine d'avance.
 - **💡 Idées** : boîte à idées de l'équipe sur l'outil (amélioration, bug, nouvelle fonctionnalité) ;
   chacun vote 👍, suit le statut (nouveau → à l'étude → prévu → fait / refusé) et peut répondre.
 
@@ -97,8 +103,9 @@ Un seul écran : la **grille équipe × jours** de la semaine.
 ## Export pour Sekoia
 
 Fichier `orgassi_planning_<semaine|mois>.json` : pour chaque jour ouvré, la personne **SOC**
-(destinataire des alertes et cases), la BAL, les disponibles et les absents, avec email et
-identifiant Sekoia. Format décrit en tête de [`orgassi/sekoia.py`](orgassi/sekoia.py).
+(destinataire des alertes), la BAL, les disponibles et les absents (sans motif), avec email et
+identifiant Sekoia. Si la personne prévue est absente ou désactivée, elle n'est **jamais** désignée :
+le jour est signalé `a_repourvoir`. Format décrit en tête de [`orgassi/sekoia.py`](orgassi/sekoia.py).
 
 Une **API en lecture seule** est aussi disponible pour les **playbooks Sekoia**, appelée par le
 **local runner** depuis le réseau interne (jeton dédié et filtrage par adresse, voir
@@ -113,10 +120,14 @@ GET /api/sekoia/v1/planning?du=AAAA-MM-JJ&au=…     (93 jours max, avec horaire
 
 ## Sécurité et données personnelles
 
-- Accès par compte nominatif (mot de passe ≥ 12 caractères, haché scrypt), session de 12 h,
-  blocage après 5 échecs ; prévu pour être remplacé par le SSO de l'entreprise.
+- Accès par compte nominatif (mot de passe ≥ 12 caractères, haché scrypt), session de 12 h
+  révocable (déconnexion, changement de mot de passe, suppression), blocage après 5 échecs ;
+  prévu pour être remplacé par le SSO de l'entreprise.
 - Protection CSRF, en-têtes de sécurité stricts (CSP sans ressource externe), HTTPS via le reverse proxy.
-- **Journal d'audit** (`audit.log`) : connexions, modifications, envois, imports — qui, quoi, quand.
+- **Journal d'audit** (`audit.log`) : connexions, modifications, envois, imports, appels de l'API Sekoia — qui, quoi, quand.
+- Écritures atomiques et verrouillées (plusieurs utilisateurs, tâche planifiée et CLI en même temps) ;
+  fichiers modifiés à la main contrôlés avec un message clair (`verifier-config`, `/health`).
+- Exports Excel / CSV protégés contre l'injection de formules.
 - **RGPD** : aucun motif médical stocké (« Maladie » → « Indisponible »), purge automatique des
   absences, plannings, exports et journaux au-delà de `donnees.retention_mois` (12 mois).
 - Les données (`donnees/`, `data/`, `config.yaml`, `.env`, PDF) ne sont **jamais versionnées**.
@@ -133,13 +144,15 @@ GET /api/sekoia/v1/planning?du=AAAA-MM-JJ&au=…     (93 jours max, avec horaire
 | `orgassi/idees.py` | Boîte à idées de l'équipe |
 | `orgassi/securite.py` | Comptes, limitation des tentatives, jeton Sekoia, audit, purge RGPD |
 | `orgassi/web.py`, `orgassi/static/` | Serveur web (API JSON) et interface |
-| `orgassi/config.py`, `stockage.py` | Configuration et stockage fichiers |
+| `orgassi/config.py`, `stockage.py`, `verrou.py` | Configuration, stockage fichiers (écriture atomique), verrou inter-processus |
 
 Données d'une installation (dossier `ORGASSI_DIR`) : `config.yaml`, `donnees/` (équipe, absences,
 plannings, comptes, idées, audit), `sortie/` (exports, mails en mode test).
 
 ## Contribuer
 
-1. Branche à partir de `main`, puis pull request ; la CI lance les tests et construit l'image.
+1. Branche à partir de `main`, puis pull request ; la CI lance les tests et `pip-audit`, construit et démarre l'image.
+   Des agents de revue Claude Code sont fournis dans `.claude/agents/` (ergonomie, architecture,
+   contradicteur, sécurité, qualité des tests, exploitation), avec un format de rapport commun.
 2. Tests : `.venv/bin/python -m pytest -q`.
 3. Mettre à jour [CHANGELOG.md](CHANGELOG.md) ; une version = un tag `vX.Y.Z`.

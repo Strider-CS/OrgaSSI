@@ -53,7 +53,7 @@ fi
 echo
 echo "Application"
 SANTE=$(curl -sk --max-time 10 "https://$DOMAINE/health" || true)
-[ "$SANTE" = '{"statut":"ok"}' ] && ok "/health répond ok" || ko "/health ne répond pas ok ($(echo "$SANTE" | tr -s '\n ' ' ' | cut -c1-60))"
+echo "$SANTE" | grep -q '"statut":"ok"'  && ok "/health répond ok" || ko "/health ne répond pas ok ($(echo "$SANTE" | tr -s '\n ' ' ' | cut -c1-60))"
 EN_TETES=$(curl -sk -D - -o /dev/null --max-time 10 "https://$DOMAINE/login" || true)
 for h in Strict-Transport-Security Content-Security-Policy X-Frame-Options X-Content-Type-Options; do
   echo "$EN_TETES" | grep -qi "^$h:" && ok "en-tête $h présent" || ko "en-tête $h absent"
@@ -89,6 +89,23 @@ if [ -f docker-compose.yml ] && command -v docker >/dev/null 2>&1; then
   fi
   if [ -f /etc/cron.d/orgassi-sauvegarde ]; then ok "sauvegarde planifiée (/etc/cron.d/orgassi-sauvegarde)"
   else warn "aucune sauvegarde planifiée dans /etc/cron.d/orgassi-sauvegarde (voir « Sauvegarde »)"; fi
+  DERNIERE=$(cat data/.derniere_sauvegarde 2>/dev/null || sudo -n cat data/.derniere_sauvegarde 2>/dev/null || true)
+  if [ -n "$DERNIERE" ]; then
+    AGE=$(( ($(date +%s) - $(date -d "$DERNIERE" +%s)) / 3600 ))
+    if [ "$AGE" -le 26 ]; then ok "dernière sauvegarde réussie il y a ${AGE} h"
+    else ko "dernière sauvegarde réussie il y a ${AGE} h (plus de 26 h : voir le courrier de root / le cron)"; fi
+  else
+    warn "aucune sauvegarde réussie enregistrée (data/.derniere_sauvegarde)"
+  fi
+  LIBRE=$(df -P data 2>/dev/null | awk 'NR==2 {print $5}' | tr -d %)
+  if [ -n "$LIBRE" ]; then
+    [ "$LIBRE" -lt 85 ] && ok "disque des données occupé à ${LIBRE} %" || ko "disque des données occupé à ${LIBRE} %"
+  fi
+  if docker compose exec -T orgassi python -m orgassi verifier-config >/dev/null 2>&1; then
+    ok "configuration et données valides (verifier-config)"
+  else
+    ko "configuration ou données invalides : docker compose exec orgassi python -m orgassi verifier-config"
+  fi
 fi
 
 echo

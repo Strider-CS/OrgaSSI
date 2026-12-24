@@ -1,6 +1,7 @@
 """Ligne de commande OrgaSSI.
 
-    python -m orgassi generer  [--semaine 2026-W49]
+    python -m orgassi generer  [--semaine 2026-W49] [--tout]   (défaut : complète les cases vides)
+    python -m orgassi verifier-config   (configuration et données lisibles ?)
     python -m orgassi verifier [--semaine ...]
     python -m orgassi exporter [--semaine ...]
     python -m orgassi envoyer  [--semaine ...] [--mois] [--simulation]
@@ -20,12 +21,13 @@ import sys
 from datetime import date
 
 from . import stockage
-from .config import Chemins
+from .config import Chemins, charger_absences, charger_equipe, ecrire_atomique
 from .export import en_csv, en_excel, lignes
 from .planificateur import verifier
 from . import diffusion, securite, sekoia
 from .config import charger_reglages
 from .service import contexte, generer_semaine
+from .verrou import verrou_donnees
 
 
 def _afficher(planning: dict, alertes: list[dict]) -> None:
@@ -40,11 +42,14 @@ def _afficher(planning: dict, alertes: list[dict]) -> None:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="orgassi", description="Planning SOC / BAL")
     p.add_argument("commande", choices=["generer", "verifier", "exporter", "envoyer", "sekoia", "interface",
-                                        "utilisateur", "purger", "jeton-sekoia", "demo"])
+                                        "utilisateur", "purger", "jeton-sekoia", "demo",
+                                        "verifier-config"])
     p.add_argument("args", nargs="*", help="utilisateur : action (ajouter|mdp|supprimer|liste) puis identifiant")
     p.add_argument("--semaine", help="ex. 2026-W49 ou une date de la semaine (défaut : semaine prochaine)")
     p.add_argument("--mois", action="store_true", help="envoyer / sekoia : mois entier au lieu de la semaine")
     p.add_argument("--simulation", action="store_true", help="envoyer : affiche le mail sans l'envoyer")
+    p.add_argument("--tout", action="store_true",
+                   help="generer : recalculer toute la semaine (par défaut : compléter les cases vides)")
     a = p.parse_args(argv)
 
     chemins = Chemins()
@@ -54,7 +59,11 @@ def main(argv=None) -> int:
         return _utilisateur(chemins, a.args)
 
     if a.commande == "demo":
-        return _demo(chemins)
+        with verrou_donnees(chemins):
+            return _demo(chemins)
+
+    if a.commande == "verifier-config":
+        return _verifier_config(chemins)
 
     if a.commande == "purger":
         bilan = securite.purger(chemins, charger_reglages(chemins).retention_mois)
@@ -76,17 +85,21 @@ def main(argv=None) -> int:
     lundi = stockage.lundi_depuis_id(a.semaine) if a.semaine else stockage.semaine_prochaine(date.today())
 
     if a.commande == "generer":
-        planning, alertes = generer_semaine(chemins, lundi)
+        with verrou_donnees(chemins):
+            existant = stockage.charger(chemins, lundi)
+            if a.tout and existant and existant.get("diffuse"):
+                print("Cette semaine a déjà été envoyée à l'équipe : recalcul complet refusé "
+                      "(utilisez l'interface, ou retirez --tout pour compléter les cases vides).")
+                return 2
+            planning, alertes = generer_semaine(chemins, lundi, completer=not a.tout)
         _afficher(planning, alertes)
         return 1 if any(x["niveau"] == "erreur" for x in alertes) else 0
 
     if a.commande == "sekoia":
         du, au, suffixe = sekoia.bornes(lundi, "mois" if a.mois else "semaine")
         exp = sekoia.construire(chemins, du, au)
-        dossier = chemins.sortie / "sekoia"
-        dossier.mkdir(parents=True, exist_ok=True)
-        f = dossier / f"orgassi_planning_{suffixe}.json"
-        f.write_bytes(sekoia.en_json(exp))
+        f = chemins.sortie / "sekoia" / f"orgassi_planning_{suffixe}.json"
+        ecrire_atomique(f, sekoia.en_json(exp).decode("utf-8"), mode=0o640)
         print(f"Exporté : {f}")
         for m in sekoia.manques(exp):
             print(f"  [ATTENTION] {m}")
@@ -118,6 +131,27 @@ def main(argv=None) -> int:
             print(diffusion.envoyer(chemins, lundi, portee, diffusion.destinataires_par_defaut(chemins)))
         return 0
     return 0
+
+
+def _verifier_config(chemins: Chemins) -> int:
+    """Contrôle que la configuration et les données sont lisibles et cohérentes (code 0 si oui)."""
+    erreurs = []
+    for nom, f in (("config.yaml", charger_reglages), ("équipe", charger_equipe), ("absences", charger_absences),
+                   ("comptes", securite.charger_comptes)):
+        try:
+            f(chemins)
+        except Exception as e:  # noqa: BLE001
+            erreurs.append(str(e) if nom.split(".")[0] in str(e) else f"{nom} : {e}")
+    abimes = []
+    stockage.lister(chemins, abimes)
+    erreurs += [f"planning illisible : {n}" for n in abimes]
+    if not securite.charger_comptes(chemins):
+        erreurs.append("aucun compte : python -m orgassi utilisateur ajouter <identifiant>")
+    for e in erreurs:
+        print(f"  ÉCHEC  {e}")
+    if not erreurs:
+        print("Configuration et données valides.")
+    return 1 if erreurs else 0
 
 
 EQUIPE_DEMO = ["Alice Martin", "Bruno Petit", "Camille Roux", "David Leroy", "Emma Garnier", "Farid Benali"]

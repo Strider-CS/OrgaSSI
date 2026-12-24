@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -19,7 +20,8 @@ from pathlib import Path
 import yaml
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from .config import Absence, Chemins, charger_absences, motif_minimise, sauver_absences
+from .config import Absence, Chemins, charger_absences, ecrire_atomique, motif_minimise, sauver_absences
+from .verrou import verrou_donnees
 
 LONGUEUR_MIN_MDP = 12
 
@@ -39,12 +41,8 @@ def charger_comptes(ch: Chemins) -> dict[str, dict]:
 
 
 def _sauver_comptes(ch: Chemins, comptes: dict) -> None:
-    f = _fichier_comptes(ch)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(yaml.safe_dump({"utilisateurs": comptes}, allow_unicode=True, sort_keys=True), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(f)
+    ecrire_atomique(_fichier_comptes(ch), yaml.safe_dump({"utilisateurs": comptes}, allow_unicode=True,
+                                                         sort_keys=True))
 
 
 def valider_mdp(mdp: str) -> None:
@@ -57,18 +55,47 @@ def definir_compte(ch: Chemins, login: str, mdp: str) -> None:
     if not login or not login.replace(".", "").replace("-", "").replace("_", "").isalnum():
         raise ValueError("Identifiant invalide (lettres, chiffres, . - _).")
     valider_mdp(mdp)
-    comptes = charger_comptes(ch)
-    comptes[login] = {"hash": generate_password_hash(mdp), "actif": True,
-                      "modifie_le": datetime.now().isoformat(timespec="seconds")}
-    _sauver_comptes(ch, comptes)
+    with verrou_donnees(ch):
+        comptes = charger_comptes(ch)
+        # Nouveau mot de passe : toutes les sessions ouvertes avec l'ancien sont invalidées
+        comptes[login] = {"hash": generate_password_hash(mdp), "actif": True,
+                          "modifie_le": datetime.now().isoformat(timespec="seconds"),
+                          "sessions_valides_depuis": time.time()}
+        _sauver_comptes(ch, comptes)
+
+
+def fermer_sessions(ch: Chemins, login: str) -> None:
+    """Invalide toutes les sessions du compte (déconnexion, départ, soupçon de vol de cookie)."""
+    with verrou_donnees(ch):
+        comptes = charger_comptes(ch)
+        if login in comptes:
+            comptes[login]["sessions_valides_depuis"] = time.time()
+            _sauver_comptes(ch, comptes)
+
+
+DUREE_SESSION = 12 * 3600  # durée absolue, indépendante du renouvellement du cookie
+
+
+def session_valide(ch: Chemins, login: str | None, connecte_le) -> bool:
+    """Le compte existe, est actif, la session est postérieure à la dernière invalidation et a
+    moins de 12 h. Le cookie seul ne suffit donc plus (compte supprimé, déconnexion, mot de passe changé)."""
+    if not login or not isinstance(connecte_le, (int, float)):
+        return False
+    c = charger_comptes(ch).get(login)
+    if not c or not c.get("actif", True):
+        return False
+    if connecte_le < float(c.get("sessions_valides_depuis") or 0):
+        return False
+    return 0 <= time.time() - connecte_le < DUREE_SESSION
 
 
 def supprimer_compte(ch: Chemins, login: str) -> bool:
-    comptes = charger_comptes(ch)
-    if comptes.pop(login.strip().lower(), None) is None:
-        return False
-    _sauver_comptes(ch, comptes)
-    return True
+    with verrou_donnees(ch):
+        comptes = charger_comptes(ch)
+        if comptes.pop(login.strip().lower(), None) is None:
+            return False
+        _sauver_comptes(ch, comptes)
+        return True
 
 
 # Hash factice pour que la vérification d'un login inconnu prenne le même temps
@@ -128,8 +155,16 @@ def cle_secrete(ch: Chemins) -> str:
 
 
 def jeton_sekoia_valide(fourni: str | None) -> bool:
-    attendu = os.environ.get("ORGASSI_SEKOIA_TOKEN", "")
-    return bool(attendu) and len(attendu) >= 32 and bool(fourni) and hmac.compare_digest(fourni, attendu)
+    """Jeton courant, ou jeton précédent pendant une rotation (ORGASSI_SEKOIA_TOKEN_PRECEDENT),
+    le temps de mettre à jour le secret côté Sekoia sans interrompre l'attribution des alertes."""
+    if not fourni:
+        return False
+    ok = False
+    for var in ("ORGASSI_SEKOIA_TOKEN", "ORGASSI_SEKOIA_TOKEN_PRECEDENT"):
+        attendu = os.environ.get(var, "")
+        if len(attendu) >= 32 and hmac.compare_digest(fourni.encode(), attendu.encode()):
+            ok = True
+    return ok
 
 
 def ip_sekoia_autorisee(ip: str | None) -> bool:
@@ -160,11 +195,15 @@ _verrou_audit = threading.Lock()
 def auditer(ch: Chemins, utilisateur: str | None, action: str, **details) -> None:
     ligne = {"le": datetime.now().astimezone().isoformat(timespec="seconds"),
              "utilisateur": utilisateur, "action": action, **details}
-    with _verrou_audit:
-        f = ch.donnees / "audit.log"
-        f.parent.mkdir(parents=True, exist_ok=True)
-        with f.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(ligne, ensure_ascii=False, default=str) + "\n")
+    texte = json.dumps(ligne, ensure_ascii=False, default=str) + "\n"
+    try:
+        with _verrou_audit:
+            f = ch.donnees / "audit.log"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with f.open("a", encoding="utf-8") as fh:
+                fh.write(texte)
+    except OSError as e:  # disque plein… : ne jamais bloquer l'outil, mais garder une trace
+        sys.stderr.write(f"[audit indisponible : {e}] {texte}")
 
 
 # --------------------------------------------------------------------------- #
@@ -172,6 +211,11 @@ def auditer(ch: Chemins, utilisateur: str | None, action: str, **details) -> Non
 # --------------------------------------------------------------------------- #
 def purger(ch: Chemins, retention_mois: int = 12, aujourd_hui: date | None = None) -> dict:
     """Supprime les données plus anciennes que la rétention et neutralise les motifs sensibles."""
+    with verrou_donnees(ch):
+        return _purger(ch, retention_mois, aujourd_hui)
+
+
+def _purger(ch: Chemins, retention_mois: int, aujourd_hui: date | None) -> dict:
     limite = (aujourd_hui or date.today()) - timedelta(days=int(retention_mois * 30.5))
     bilan = {"absences": 0, "motifs": 0, "plannings": 0, "fichiers": 0}
 
@@ -205,9 +249,10 @@ def purger(ch: Chemins, retention_mois: int = 12, aujourd_hui: date | None = Non
                     bilan["fichiers"] += 1
 
     audit = ch.donnees / "audit.log"
-    if audit.exists():
-        lignes = audit.read_text(encoding="utf-8").splitlines()
-        gardees_l = [l for l in lignes if l[8:18] >= limite.isoformat() or not l.startswith('{"le": "')]
-        if len(gardees_l) != len(lignes):
-            audit.write_text("\n".join(gardees_l) + ("\n" if gardees_l else ""), encoding="utf-8")
+    with _verrou_audit:  # aucune ligne écrite pendant la réécriture ne doit être perdue
+        if audit.exists():
+            lignes = audit.read_text(encoding="utf-8").splitlines()
+            gardees_l = [l for l in lignes if l[8:18] >= limite.isoformat() or not l.startswith('{"le": "')]
+            if len(gardees_l) != len(lignes):
+                ecrire_atomique(audit, "\n".join(gardees_l) + ("\n" if gardees_l else ""))
     return bilan

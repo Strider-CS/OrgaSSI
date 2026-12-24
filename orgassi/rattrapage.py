@@ -15,7 +15,8 @@ from . import stockage
 from .config import JOURS, ROLES, Absence, Chemins, charger_absences, sauver_absences
 from .diffusion import envoyer_changement, marquer_diffuse
 from .planificateur import generer
-from .service import contexte
+from .service import contexte, verifier_membre, verifier_periode
+from .verrou import verrou_donnees
 
 
 def _jours(du: date, au: date):
@@ -42,8 +43,7 @@ def periode_txt(du: date, au: date) -> str:
 
 
 def apercu(chemins: Chemins, nom: str, du: date, au: date, motif: str) -> dict:
-    if au < du:
-        raise ValueError("La date de fin précède la date de début.")
+    verifier_periode(du, au)
     remplacements, sans_planning = [], []
     for lundi in _lundis(du, au):
         planning = stockage.charger(chemins, lundi)
@@ -84,38 +84,50 @@ def apercu(chemins: Chemins, nom: str, du: date, au: date, motif: str) -> dict:
 
 def appliquer(chemins: Chemins, nom: str, du: date, au: date, motif: str,
               choix: dict[str, str | None], prevenir: bool, destinataires: list[str]) -> dict:
-    """`choix` : {"AAAA-MM-JJ|SOC": remplaçant ou None}."""
-    absences = charger_absences(chemins)
-    absences.append(Absence(nom, du, au, motif or "Imprévu"))
-    sauver_absences(chemins, absences)
+    """`choix` : {"AAAA-MM-JJ|SOC": remplaçant ou None}.
 
-    lignes_mail, nb, semaines_diffusees = [], 0, []
-    for lundi in _lundis(du, au):
-        planning = stockage.charger(chemins, lundi)
-        if planning is None:
-            continue
-        ctx = contexte(chemins, lundi)  # contient désormais l'absence
-        cles = []
-        for j in planning["jours"]:
-            d = date.fromisoformat(j["date"])
-            if not (du <= d <= au):
+    Tout est validé avant la moindre écriture : en cas d'erreur, ni l'absence ni les plannings ne
+    changent. Le mail éventuel part après l'enregistrement, hors du verrou des données."""
+    verifier_periode(du, au)
+    absence = Absence(nom, du, au, motif or "Imprévu")
+    with verrou_donnees(chemins):
+        a_sauver, lignes_mail, nb = [], [], 0
+        for lundi in _lundis(du, au):
+            planning = stockage.charger(chemins, lundi)
+            ctx = contexte(chemins, lundi)
+            verifier_membre(ctx, nom)
+            if planning is None:
                 continue
-            for r in ROLES:
-                if j.get(r) != nom:
+            ctx.absences.append(absence)
+            cles = []
+            for j in planning["jours"]:
+                d = date.fromisoformat(j["date"])
+                if not (du <= d <= au):
                     continue
-                cle = f"{j['date']}|{r}"
-                rempl = choix.get(cle) or None
-                autre = "BAL" if r == "SOC" else "SOC"
-                if rempl and (rempl not in ctx.disponibles(d) or j.get(autre) == rempl):
-                    raise ValueError(f"{rempl} ne peut pas prendre le {r} du {_libelle(d)}.")
-                j[r] = rempl
-                cles.append(cle)
-                nb += 1
-                lignes_mail.append(f"• {_libelle(d).capitalize()} – {r} : {rempl or '⚠ non remplacé'}")
-        if cles and planning.get("diffuse") and prevenir:
-            marquer_diffuse(planning, cles)
-            semaines_diffusees.append(planning["semaine"])
-        stockage.sauver(chemins, planning)
+                for r in ROLES:
+                    if j.get(r) != nom:
+                        continue
+                    cle = f"{j['date']}|{r}"
+                    rempl = choix.get(cle) or None
+                    autre = "BAL" if r == "SOC" else "SOC"
+                    if rempl and (rempl not in ctx.disponibles(d) or j.get(autre) == rempl):
+                        raise ValueError(f"{rempl} ne peut pas prendre le {r} du {_libelle(d)}.")
+                    j[r] = rempl
+                    cles.append(cle)
+                    nb += 1
+                    lignes_mail.append(f"• {_libelle(d).capitalize()} – {r} : {rempl or '⚠ non remplacé'}")
+            if cles:
+                if planning.get("diffuse") and prevenir:
+                    marquer_diffuse(planning, cles)
+                a_sauver.append(planning)
+
+        # Validation terminée : enregistrement (absence dédoublonnée), puis plannings
+        absences = charger_absences(chemins)
+        if not any((a.nom, a.du, a.au) == (nom, du, au) for a in absences):
+            absences.append(absence)
+            sauver_absences(chemins, absences)
+        for planning in a_sauver:
+            stockage.sauver(chemins, planning)
 
     msg = f"{nom} indisponible {periode_txt(du, au)}"
     msg += f" — {nb} créneau(x) réattribué(s)" if nb else " — aucun créneau à remplacer"
@@ -127,5 +139,8 @@ def appliquer(chemins: Chemins, nom: str, du: date, au: date, motif: str,
             sujet = f"Changement SOC / BAL – {nom} indisponible {periode_txt(du, au)}"
             lignes = [f"{nom} est indisponible ({motif or 'imprévu'}) {periode_txt(du, au)}.",
                       "Remplacements :"] + lignes_mail
-            envoi = "équipe prévenue (" + envoyer_changement(chemins, sujet, lignes, destinataires) + ")"
+            try:
+                envoi = "équipe prévenue (" + envoyer_changement(chemins, sujet, lignes, destinataires) + ")"
+            except Exception as e:  # noqa: BLE001 — le planning est déjà à jour, on le dit
+                envoi = f"⚠ planning mis à jour mais mail non envoyé ({e})"
     return {"message": msg + (f" ; {envoi}" if envoi else ""), "nb": nb}

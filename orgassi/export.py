@@ -12,6 +12,13 @@ from .config import JOURS, ROLES
 from .planificateur import charges_semaine
 
 
+def neutraliser(v):
+    """Empêche l'interprétation d'une valeur comme formule par Excel / LibreOffice (« CSV injection »)."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
 def lignes(planning: dict) -> list[dict]:
     res = []
     for j in planning["jours"]:
@@ -19,8 +26,8 @@ def lignes(planning: dict) -> list[dict]:
         res.append({
             "Date": d.strftime("%d/%m/%Y"),
             "Jour": JOURS[d.weekday()].capitalize(),
-            "SOC": j.get("SOC") or "",
-            "BAL": j.get("BAL") or "",
+            "SOC": neutraliser(j.get("SOC") or ""),
+            "BAL": neutraliser(j.get("BAL") or ""),
             "Remarque": f"Férié : {j['ferie']}" if j.get("ferie") else "",
         })
     return res
@@ -56,6 +63,7 @@ def en_excel(planning: dict, alertes: list[dict] = ()) -> bytes:
     for r, l in enumerate(lignes(planning), 4):
         for i, c in enumerate(cols, 1):
             cell = ws.cell(row=r, column=i, value=l[c])
+            cell.data_type = "s"  # jamais une formule
             cell.border = bord
             if l["Remarque"]:
                 cell.fill = ferie_fill
@@ -70,7 +78,7 @@ def en_excel(planning: dict, alertes: list[dict] = ()) -> bytes:
     ch = charges_semaine(planning)
     noms = sorted(set(ch["SOC"]) | set(ch["BAL"]))
     for k, nom in enumerate(noms, ligne + 1):
-        ws.cell(row=k, column=1, value=nom)
+        ws.cell(row=k, column=1, value=neutraliser(nom)).data_type = "s"
         ws.cell(row=k, column=3, value=f"SOC : {ch['SOC'][nom]}")
         ws.cell(row=k, column=4, value=f"BAL : {ch['BAL'][nom]}")
 

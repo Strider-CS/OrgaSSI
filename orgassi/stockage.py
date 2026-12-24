@@ -5,7 +5,7 @@ import json
 from collections import Counter
 from datetime import date, datetime, timedelta
 
-from .config import ROLES, Chemins
+from .config import ROLES, Chemins, DonneesInvalides, ecrire_atomique
 
 
 def lundi_de(jour: date) -> date:
@@ -37,25 +37,35 @@ def charger(chemins: Chemins, lundi: date) -> dict | None:
     f = _fichier(chemins, lundi)
     if not f.exists():
         return None
-    return json.loads(f.read_text(encoding="utf-8"))
+    try:
+        p = json.loads(f.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise DonneesInvalides(f"Planning {f.name} illisible (ligne {e.lineno}).") from e
+    if not isinstance(p, dict) or "lundi" not in p or not isinstance(p.get("jours"), list):
+        raise DonneesInvalides(f"Planning {f.name} incomplet.")
+    return p
 
 
 def sauver(chemins: Chemins, planning: dict) -> None:
     chemins.plannings.mkdir(parents=True, exist_ok=True)
     planning["modifie_le"] = datetime.now().isoformat(timespec="seconds")
     f = _fichier(chemins, date.fromisoformat(planning["lundi"]))
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(planning, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(f)
+    ecrire_atomique(f, json.dumps(planning, ensure_ascii=False, indent=2))
 
 
-def lister(chemins: Chemins) -> list[dict]:
+def lister(chemins: Chemins, erreurs: list[str] | None = None) -> list[dict]:
+    """Tous les plannings lisibles ; les fichiers abîmés sont ignorés et signalés dans `erreurs`."""
     res = []
     for f in sorted(chemins.plannings.glob("*.json")):
         try:
-            res.append(json.loads(f.read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError):
-            continue
+            p = json.loads(f.read_text(encoding="utf-8"))
+            date.fromisoformat(p["lundi"])
+            if not isinstance(p.get("jours"), list):
+                raise ValueError
+            res.append(p)
+        except (OSError, ValueError, KeyError, TypeError):
+            if erreurs is not None:
+                erreurs.append(f.name)
     return res
 
 

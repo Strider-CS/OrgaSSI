@@ -13,6 +13,7 @@ def app_ch(tmp_path, monkeypatch):
     monkeypatch.setenv("ORGASSI_SEKOIA_TOKEN", "x" * 40)
     ch = Chemins(tmp_path)
     ch.preparer()
+    (tmp_path / "config.yaml").write_text("regles: {brouillon_automatique: false}\n")
     sauver_equipe(ch, [Membre(n, sekoia_id=f"id-{n}") for n in "ABCDEF"])
     definir_compte(ch, "alice", "un-mot-de-passe-long")
     app = creer_app(ch, cookie_secure=False)

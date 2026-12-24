@@ -3,6 +3,7 @@
 regles:
   max_creneaux_semaine: 2     # créneaux (SOC + BAL) max par personne et par semaine, hors cas forcé
   semaines_historique: 12     # fenêtre utilisée pour l'équité sur la durée
+  brouillon_automatique: true # dès le jeudi, brouillon de la semaine suivante s'il n'existe pas (à relire)
 
 horaires:
   debut: "07:00"

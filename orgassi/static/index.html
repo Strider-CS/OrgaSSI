@@ -67,20 +67,20 @@
       <span><i class="pastille bal">BAL</i> boîte aux lettres</span>
       <span><i class="pastille abs">Congés</i> absent</span>
       <span><i class="pastille off">—</i> non travaillé</span>
-      <span class="astuce">Astuce : survolez une case et tapez <kbd>S</kbd> <kbd>B</kbd> <kbd>Suppr</kbd> ou <kbd>A</kbd> (absent)</span>
+      <span class="astuce">Astuce : survolez une case (ou atteignez-la avec <kbd>Tab</kbd> et les flèches) et tapez <kbd>S</kbd> <kbd>B</kbd> <kbd>Suppr</kbd> ou <kbd>A</kbd> (absent) ; chaque action peut être annulée</span>
     </div>
 
     <section id="alertes" class="alertes"></section>
   </main>
 
   <!-- Menu d'une case -->
-  <div id="menu-case" class="menu-case" hidden></div>
+  <div id="menu-case" class="menu-case" hidden role="dialog" aria-label="Actions sur la case"></div>
 
   <!-- Panneau équipe -->
-  <aside id="panneau" class="panneau" hidden>
+  <aside id="panneau" class="panneau" hidden role="dialog" aria-modal="true" aria-labelledby="t-equipe">
     <div class="panneau-tete">
-      <h2>Équipe</h2>
-      <button class="btn icone" data-fermer>✕</button>
+      <h2 id="t-equipe">Équipe</h2>
+      <button class="btn icone" data-fermer aria-label="Fermer">✕</button>
     </div>
     <p class="muted petit">Le nom sert d'identifiant (historique, absences). Pour un départ, désactivez la personne plutôt que de la supprimer.</p>
     <div id="liste-membres"></div>
@@ -92,10 +92,10 @@
   </aside>
 
   <!-- Boîte à idées -->
-  <aside id="panneau-idees" class="panneau" hidden>
+  <aside id="panneau-idees" class="panneau" hidden role="dialog" aria-modal="true" aria-labelledby="t-idees">
     <div class="panneau-tete">
-      <h2>💡 Idées d'amélioration</h2>
-      <button class="btn icone" data-fermer>✕</button>
+      <h2 id="t-idees">💡 Idées d'amélioration</h2>
+      <button class="btn icone" data-fermer aria-label="Fermer">✕</button>
     </div>
     <p class="muted petit">Une gêne, un bug, une envie ? Proposez-la ; votez (👍) pour celles qui vous parlent.
       Les plus demandées remontent en tête.</p>
@@ -117,8 +117,8 @@
 
   <!-- Mail d'organisation -->
   <div id="modale" class="voile" hidden>
-    <div class="modale large">
-      <h2>Mail d'organisation à l'équipe</h2>
+    <div class="modale large" role="dialog" aria-modal="true" aria-labelledby="t-mail">
+      <h2 id="t-mail">Mail d'organisation à l'équipe</h2>
       <div class="segment" id="d-portee">
         <button data-portee="semaine" id="d-semaine">Semaine</button>
         <button data-portee="mois" id="d-mois">Mois</button>
@@ -126,6 +126,7 @@
       <label class="champ">Destinataires <span class="muted">(séparés par des virgules ; mémorisés)</span>
         <input id="d-dest" placeholder="equipe-ssi@…"></label>
       <div class="note test" id="d-dest-aide" hidden>Aucune adresse connue : indiquez par exemple l'adresse de la boîte de l'équipe, ou les emails des équipiers. Elle sera mémorisée.</div>
+      <div id="d-alerte"></div>
       <div id="d-mode"></div>
       <div class="apercu-mail">
         <div class="sujet">Objet : <b id="d-sujet"></b></div>
@@ -140,8 +141,8 @@
 
   <!-- Export Sekoia -->
   <div id="modale-sekoia" class="voile" hidden>
-    <div class="modale large">
-      <h2>Export pour Sekoia</h2>
+    <div class="modale large" role="dialog" aria-modal="true" aria-labelledby="t-sekoia">
+      <h2 id="t-sekoia">Export pour Sekoia</h2>
       <p class="muted petit">Pour chaque jour ouvré : la personne SOC (destinataire des alertes et des cases),
         la personne BAL, les disponibles et les absents, avec email et identifiant Sekoia.</p>
       <div class="segment" id="s-portee">
@@ -159,18 +160,16 @@
 
   <!-- Indisponibilité soudaine -->
   <div id="modale-ratt" class="voile" hidden>
-    <div class="modale large">
-      <h2>⚡ Indisponibilité soudaine</h2>
+    <div class="modale large" role="dialog" aria-modal="true" aria-labelledby="t-ratt">
+      <h2 id="t-ratt">⚡ Indisponibilité soudaine</h2>
       <p class="muted petit">La personne est marquée absente et ses créneaux sont réattribués, sans toucher au reste du planning.
         L'équité se rattrape ensuite automatiquement sur les semaines suivantes.
         Par respect de la vie privée, aucun motif médical n'est enregistré.</p>
       <div class="ratt-form">
-        <label class="champ">Qui ?<select id="r-nom"></select></label>
+        <label class="champ">Qui ?<select id="r-nom" required></select></label>
         <label class="champ">Du<input type="date" id="r-du"></label>
         <label class="champ">Au (inclus)<input type="date" id="r-au"></label>
-        <label class="champ">Motif<select id="r-motif">
-          <option>Indisponible</option><option>Imprévu</option>
-          <option>Formation</option><option>Autre</option></select></label>
+        <label class="champ">Motif<select id="r-motif"></select></label>
       </div>
       <div id="r-resultat"></div>
       <label class="case-a-cocher" id="r-prevenir-ligne"><input type="checkbox" id="r-prevenir" checked>
@@ -184,8 +183,8 @@
 
   <!-- Import Horoquartz -->
   <div id="modale-import" class="voile" hidden>
-    <div class="modale large">
-      <h2>Importer les absences Horoquartz</h2>
+    <div class="modale large" role="dialog" aria-modal="true" aria-labelledby="t-import">
+      <h2 id="t-import">Importer les absences Horoquartz</h2>
       <div id="import-corps"></div>
       <div class="modale-pied">
         <button class="btn" data-fermer>Annuler</button>
@@ -196,7 +195,7 @@
   <input type="file" id="fichier-import" accept=".pdf,application/pdf" hidden>
   <div id="depot" class="depot" hidden><div>📥 Déposez le PDF Horoquartz</div></div>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>
