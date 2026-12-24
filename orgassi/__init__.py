@@ -1,1 +1,1 @@
-"""OrgaSSI — planification des rôles SOC / BAL de l'équipe sécurité."""
+__version__ = "1.3.0"

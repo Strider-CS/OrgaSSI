@@ -145,7 +145,8 @@ def _optimiser(slots, fixes, dispo, ctx: Contexte, rng: random.Random):
 
 def squelette(ctx: Contexte, ancien: dict | None = None) -> dict:
     """Planning vide de la semaine (conserve le suivi d'envoi de `ancien`)."""
-    return {
+    suivi = {"diffuse": ancien["diffuse"]} if ancien and ancien.get("diffuse") else {}
+    return {**suivi,
         "semaine": id_semaine(ctx.lundi),
         "lundi": ctx.lundi.isoformat(),
         "statut": (ancien or {}).get("statut", "brouillon"),
@@ -185,7 +186,8 @@ def generer(ctx: Contexte, ancien: dict | None = None, completer: bool = False) 
                 else:
                     slots.append((j, r))
         else:  # Pas assez de monde : priorité au SOC
-            fixes[(j, "SOC")] = dispo[j][0] if dispo[j] else None
+            # la personne la moins sollicitée sur l'historique (indépendant de l'ordre du fichier)
+            fixes[(j, "SOC")] = min(dispo[j], key=lambda n: (ctx.historique["SOC"][n], n)) if dispo[j] else None
             fixes[(j, "BAL")] = None
 
     graine = int(ctx.lundi.strftime("%G%V"))

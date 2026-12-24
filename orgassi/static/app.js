@@ -35,6 +35,15 @@ async function charger(sid) {
   } catch (e) { toast(e.message, { erreur: true }); }
 }
 
+async function annuler() {
+  try {
+    const d = await api("/api/annuler", { method: "POST" });
+    await charger(d.semaine === S.sid ? S.sid : d.semaine);
+    toast(d.message);
+  } catch (e) { toast(e.message, { erreur: true }); }
+}
+const ANNULER = { label: "Annuler", fn: annuler };
+
 async function agir(nom, date, action, extra = {}) {
   try {
     const d = await api(`/api/semaine/${S.sid}/cellule`, {
@@ -43,7 +52,9 @@ async function agir(nom, date, action, extra = {}) {
     S.etat = d.etat;
     fermerMenu();
     rendre();
-    toast(d.message, trous() ? { action: { label: "Compléter les trous", fn: () => proposer("completer") } } : {});
+    const actions = [ANNULER];
+    if (trous()) actions.push({ label: "Compléter les trous", fn: () => proposer("completer") });
+    toast(d.message, { actions });
   } catch (e) { toast(e.message, { erreur: true }); }
 }
 
@@ -54,7 +65,7 @@ async function proposer(mode) {
     const d = await api(`/api/semaine/${S.sid}/proposer`, { method: "POST", body: { mode } });
     S.etat = d.etat;
     rendre();
-    toast(d.message);
+    toast(d.message, { actions: [ANNULER] });
   } catch (e) { toast(e.message, { erreur: true }); }
 }
 
@@ -79,10 +90,11 @@ function rendre() {
   if (e.semaine === e.prochaine) { rac.textContent = "Cette semaine"; rac.dataset.sid = e.courante; }
   else { rac.textContent = "Semaine prochaine"; rac.dataset.sid = e.prochaine; }
 
-  $("#aujourdhui").innerHTML = e.aujourdhui
-    ? `<span class="muted">Aujourd'hui</span>
-       <i class="pastille soc">SOC</i>${esc(e.aujourdhui.SOC || "—")}
-       <i class="pastille bal">BAL</i>${esc(e.aujourdhui.BAL || "—")}`
+  const a = e.aujourdhui;
+  $("#aujourdhui").innerHTML = a
+    ? `<span class="muted">${esc(a.libelle)}</span>` + (a.SOC !== undefined
+      ? `<i class="pastille soc">SOC</i>${esc(a.SOC || "—")} <i class="pastille bal">BAL</i>${esc(a.BAL || "—")}`
+      : "")
     : "";
 
   // Statut + boutons
@@ -131,7 +143,10 @@ function rendreGrille() {
       else if (cel.etat === "off") txt = "—";
       else if (cel.etat === "ferie") txt = "férié";
       const conflit = cel.conflit ? `<span class="conflit" title="Attribué en ${cel.conflit} alors qu'indisponible">⚠ ${cel.conflit}</span>` : "";
-      h += `<td class="case e-${cel.etat}" data-nom="${esc(nom)}" data-date="${c.date}"><div class="contenu">${txt}${conflit}</div></td>`;
+      const lib = { SOC: "SOC", BAL: "BAL", libre: "libre", absent: `absent (${cel.motif || ""})`, off: "non travaillé", ferie: "férié" }[cel.etat];
+      const focus = cel.etat === "ferie" ? "" : `tabindex="0" role="button" aria-haspopup="dialog"`;
+      h += `<td class="case e-${cel.etat}" data-nom="${esc(nom)}" data-date="${c.date}" ${focus}
+              aria-label="${esc(`${nom}, ${c.court} : ${lib}${cel.conflit ? ", attention : indisponible mais attribué" : ""}`)}"><div class="contenu">${txt}${conflit}</div></td>`;
     }
     const k = e.compteurs[nom], tot = k.S + k.B;
     h += `<td class="compte ${tot > e.max_semaine ? "trop" : ""}">${k.S} S · ${k.B} B</td>
@@ -143,8 +158,15 @@ function rendreGrille() {
 function rendreAlertes() {
   const e = S.etat;
   let h = "";
+  const vides = {};
   for (const a of e.alertes) {
+    const m = a.message.match(/^(.+) : aucun (SOC|BAL) attribué\.$/);
+    if (m) { (vides[m[1]] ||= []).push(m[2]); continue; }
     h += `<div class="alerte ${a.niveau}">${a.niveau === "erreur" ? "⛔" : "⚠"} ${esc(a.message)}</div>`;
+  }
+  const jours = Object.entries(vides);
+  if (jours.length) {
+    h += `<div class="alerte erreur">⛔ Cases vides : ${jours.map(([j, r]) => `${esc(j)} (${r.join(" & ")})`).join(", ")}.</div>`;
   }
   if (trous()) {
     h += `<div class="alerte attention">Des cases sont vides alors que du monde est disponible.
@@ -246,6 +268,23 @@ $("#grille").addEventListener("mouseover", (ev) => {
   S.survol = td ? { nom: td.dataset.nom, date: td.dataset.date } : null;
 });
 $("#grille").addEventListener("mouseleave", () => { S.survol = null; });
+// Clavier : Tab pour atteindre une case, flèches pour se déplacer, Entrée pour ouvrir son menu
+$("#grille").addEventListener("focusin", (ev) => {
+  const td = ev.target.closest("td.case");
+  if (td) S.survol = { nom: td.dataset.nom, date: td.dataset.date };
+});
+$("#grille").addEventListener("keydown", (ev) => {
+  const td = ev.target.closest("td.case");
+  if (!td) return;
+  if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ouvrirMenu(td); $("#menu-case button:not([disabled])")?.focus(); return; }
+  const dirs = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
+  if (!dirs[ev.key]) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const tr = td.parentElement, lignes = [...tr.parentElement.children];
+  const i = lignes.indexOf(tr) + dirs[ev.key][0], j = td.cellIndex + dirs[ev.key][1];
+  lignes[i]?.children[j]?.matches?.("td.case[tabindex]") && lignes[i].children[j].focus();
+}, true);
 
 document.addEventListener("keydown", (ev) => {
   const k = ev.key.toLowerCase();
@@ -263,7 +302,7 @@ document.addEventListener("keydown", (ev) => {
   if ((k === "s" || k === "b") && modifiable) {
     ev.preventDefault();
     agir(cible.nom, cible.date, k === "s" ? "SOC" : "BAL");
-  } else if (["delete", "backspace", "l"].includes(k) && (cel.etat === "SOC" || cel.etat === "BAL")) {
+  } else if (k === "delete" && (cel.etat === "SOC" || cel.etat === "BAL")) {
     ev.preventDefault();
     agir(cible.nom, cible.date, "LIBRE");
   } else if (k === "a" && modifiable) {
@@ -279,6 +318,9 @@ document.addEventListener("click", (ev) => {
 });
 
 function fermerTout() {
+  if (!$("#panneau").hidden && S.equipeModifiee &&
+      !confirm("Abandonner les modifications de l'équipe non enregistrées ?")) return;
+  S.equipeModifiee = false;
   fermerMenu();
   $("#modale").hidden = true;
   $("#modale-import").hidden = true;
@@ -322,7 +364,16 @@ async function apercuDiffusion() {
     $("#d-dest-aide").hidden = !!$("#d-dest").value.trim();
     $("#d-mode").innerHTML = d.mode === "smtp"
       ? `<div class="note reel">Envoi réel par mail.</div>`
-      : `<div class="note test">Mode test : rien ne part, le mail est écrit dans <code>sortie/mails</code> (ouvrable dans Outlook).</div>`;
+      : `<div class="note test">Mode test : aucun mail ne part réellement (il est conservé sur le serveur). Pour l'envoi réel : <code>messagerie.mode: smtp</code>.</div>`;
+    const vides = DIF.portee === "semaine" && S.etat.planning
+      ? S.etat.colonnes.filter((c) => !c.ferie && c.manque.length).map((c) => `${c.court} (${c.manque.join(" & ")})`)
+      : [];
+    const sansPlanning = DIF.portee === "semaine" && !S.etat.planning;
+    $("#d-alerte").innerHTML = sansPlanning
+      ? `<div class="alerte erreur">⛔ Pas encore de planning cette semaine : proposez-en un avant d'envoyer.</div>`
+      : vides.length ? `<div class="alerte attention">⚠ Planning incomplet : ${vides.map(esc).join(", ")}.</div>` : "";
+    $("#confirmer-envoi").disabled = sansPlanning;
+    $("#confirmer-envoi").textContent = vides.length ? "Envoyer quand même" : "Envoyer";
     $("#d-sujet").textContent = d.sujet;
     $("#d-apercu").srcdoc = `<!doctype html><meta charset="utf-8"><body style="margin:12px;background:#fff">${d.html}</body>`;
   } catch (e) { toast(e.message, { erreur: true }); }
@@ -352,7 +403,7 @@ $("#confirmer-envoi").onclick = async () => {
       method: "POST", body: { portee: DIF.portee, destinataires: $("#d-dest").value },
     });
     S.etat = d.etat;
-    $("#modale").hidden = true;
+    fermerTout();
     rendre();
     toast(d.message);
   } catch (e) { toast(e.message, { erreur: true }); }
@@ -366,7 +417,10 @@ const RAT = { apercu: null, minuteur: null };
 const aujourdhuiIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 function ouvrirRattrapage(nom = null, date = null) {
-  $("#r-nom").innerHTML = S.etat.equipe.map((n) => `<option ${n === nom ? "selected" : ""}>${esc(n)}</option>`).join("");
+  $("#r-nom").innerHTML = `<option value="">Choisir…</option>` +
+    S.etat.equipe.map((n) => `<option ${n === nom ? "selected" : ""}>${esc(n)}</option>`).join("");
+  $("#r-motif").innerHTML = ["Imprévu", ...S.etat.motifs.filter((m) => m !== "Imprévu")]
+    .map((m) => `<option>${esc(m)}</option>`).join("");
   $("#r-du").value = date || aujourdhuiIso();
   $("#r-au").value = date || aujourdhuiIso();
   $("#r-resultat").innerHTML = "";
@@ -380,6 +434,12 @@ function paramsRatt() {
 }
 
 async function apercuRattrapage() {
+  $("#confirmer-ratt").disabled = !$("#r-nom").value;
+  if (!$("#r-nom").value) {
+    $("#r-resultat").innerHTML = `<p class="aide">Choisissez la personne indisponible.</p>`;
+    $("#r-prevenir-ligne").hidden = true;
+    return;
+  }
   try {
     const a = await api("/api/rattrapage/apercu", { method: "POST", body: paramsRatt() });
     RAT.apercu = a;
@@ -402,6 +462,7 @@ async function apercuRattrapage() {
     $("#r-prevenir-ligne").hidden = !a.remplacements.length;
   } catch (e) {
     $("#r-resultat").innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`;
+    $("#confirmer-ratt").disabled = true;
   }
 }
 
@@ -440,7 +501,8 @@ async function apercuSekoia() {
   $("#s-csv").href = `/api/semaine/${S.sid}/sekoia.csv?${q}`;
   try {
     const d = await api(`/api/semaine/${S.sid}/sekoia?${q}`);
-    let h = `<p class="muted">${esc(d.periode)} · fichier <code>${esc(d.fichier)}</code> (copie aussi dans <code>sortie/sekoia</code>)</p>`;
+    let h = `<p class="muted">${esc(d.periode)} · fichier <code>${esc(d.fichier)}</code>.
+      Les playbooks Sekoia lisent ces informations en direct par l'API : ce fichier sert de contrôle ou d'archive.</p>`;
     for (const m of d.manques) h += `<div class="note test">⚠ ${esc(m)}</div>`;
     if (!d.manques.length) h += `<div class="note reel">✓ Complet : chaque jour a son SOC avec un identifiant Sekoia.</div>`;
     h += `<div class="tab-sekoia"><table><tr><th>Jour</th><th>SOC</th><th>BAL</th><th>Absents</th></tr>`;
@@ -473,7 +535,8 @@ $("#s-portee").addEventListener("click", (ev) => {
 $("#btn-equipe").onclick = async () => {
   try {
     const d = await api("/api/equipe");
-    S.equipe = d.membres;
+    S.equipe = d.membres.map((m) => ({ ...m, ancien_nom: m.nom }));  // pour reporter un renommage
+    S.equipeModifiee = false;
     rendreEquipe();
     $("#panneau").hidden = false;
   } catch (e) { toast(e.message, { erreur: true }); }
@@ -483,13 +546,16 @@ function rendreEquipe() {
   $("#liste-membres").innerHTML = S.equipe.map((m, i) => `
     <div class="membre ${m.actif ? "" : "inactif"}" data-i="${i}">
       <div class="l1">
-        <input data-k="nom" value="${esc(m.nom)}" placeholder="Prénom Nom">
+        <input data-k="nom" value="${esc(m.nom)}" placeholder="Prénom Nom" aria-label="Nom affiché">
         <label class="bascule"><input type="checkbox" data-k="actif" ${m.actif ? "checked" : ""}> Actif</label>
-        <button class="btn icone" data-suppr title="Supprimer">🗑</button>
+        <button class="btn icone" data-suppr title="Supprimer" aria-label="Supprimer ${esc(m.nom)}">🗑</button>
       </div>
-      <input data-k="email" type="email" value="${esc(m.email)}" placeholder="adresse@mail.fr">
-      <input data-k="horoquartz" value="${esc(m.horoquartz || "")}" placeholder="Nom dans Horoquartz si différent (ex. DUPONT JEAN)">
-      <input data-k="sekoia_id" value="${esc(m.sekoia_id || "")}" placeholder="Identifiant Sekoia (UUID de l'utilisateur)">
+      <label class="champ-mini">Email<input data-k="email" type="email" value="${esc(m.email)}" placeholder="adresse@mail.fr"></label>
+      <label class="champ-mini">Nom dans Horoquartz <span class="muted">(si différent)</span>
+        <input data-k="horoquartz" value="${esc(m.horoquartz || "")}" placeholder="ex. DUPONT JEAN"></label>
+      <label class="champ-mini">Identifiant Sekoia <span class="muted">(UUID de l'utilisateur, pour l'attribution des alertes)</span>
+        <input data-k="sekoia_id" value="${esc(m.sekoia_id || "")}" placeholder="ex. 3f2b8c1e-0000-4000-8000-000000000000"
+               pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"></label>
       <div class="sous-titre">Jours non travaillés (temps partiel)</div>
       <div class="jours">${JOURS.map((j, k) =>
         `<button data-jour="${j}" class="${m.jours_off.includes(j) ? "on" : ""}" title="${j}">${JOURS_COURTS[k]}</button>`).join("")}</div>
@@ -511,6 +577,7 @@ $("#liste-membres").addEventListener("input", (ev) => {
   if (!k) return;
   const m = S.equipe[ev.target.closest(".membre").dataset.i];
   m[k] = k === "actif" ? ev.target.checked : ev.target.value;
+  S.equipeModifiee = true;
   if (k === "actif") ev.target.closest(".membre").classList.toggle("inactif", !m.actif);
 });
 $("#liste-membres").addEventListener("click", (ev) => {
@@ -531,18 +598,21 @@ $("#liste-membres").addEventListener("click", (ev) => {
     if (m.nom && !confirm(`Supprimer ${m.nom} ? (Pour un départ, préférez décocher « Actif ».)`)) return;
     S.equipe.splice(+carte.dataset.i, 1);
   } else return;
+  S.equipeModifiee = true;
   rendreEquipe();
 });
 $("#ajout-membre").onclick = () => {
   S.equipe.push({ nom: "", email: "", actif: true, jours_off: [], preferences: [] });
+  S.equipeModifiee = true;
   rendreEquipe();
   $$("#liste-membres .membre input[data-k=nom]").at(-1).focus();
 };
 $("#sauver-equipe").onclick = async () => {
   try {
     const d = await api("/api/equipe", { method: "PUT", body: { membres: S.equipe } });
+    S.equipeModifiee = false;
     $("#panneau").hidden = true;
-    toast(d.message);
+    toast(d.message, d.liberes.length ? { actions: [{ label: "Compléter les trous", fn: () => proposer("completer") }] } : {});
     charger(S.sid);
   } catch (e) { toast(e.message, { erreur: true }); }
 };
@@ -631,19 +701,28 @@ $("#liste-idees").addEventListener("change", (ev) => {
 // Toast
 // --------------------------------------------------------------------------
 let minuteur;
-function toast(msg, { erreur = false, action = null } = {}) {
+function toast(msg, { erreur = false, action = null, actions = [] } = {}) {
   const t = $("#toast");
+  if (action) actions = [...actions, action];
   t.className = `toast ${erreur ? "erreur" : ""}`;
+  t.setAttribute("role", erreur ? "alert" : "status");
   t.innerHTML = `<span>${esc(msg)}</span>`;
-  if (action) {
+  for (const a of actions) {
     const b = document.createElement("button");
-    b.textContent = action.label;
-    b.onclick = () => { t.hidden = true; action.fn(); };
+    b.textContent = a.label;
+    b.onclick = () => { t.hidden = true; a.fn(); };
     t.appendChild(b);
   }
+  const x = document.createElement("button");
+  x.className = "fermer";
+  x.textContent = "✕";
+  x.setAttribute("aria-label", "Fermer le message");
+  x.onclick = () => (t.hidden = true);
+  t.appendChild(x);
   t.hidden = false;
   clearTimeout(minuteur);
-  minuteur = setTimeout(() => (t.hidden = true), action ? 8000 : 4000);
+  // Les erreurs restent affichées jusqu'à leur fermeture ; « Annuler » reste disponible 10 s
+  if (!erreur) minuteur = setTimeout(() => (t.hidden = true), actions.length ? 10000 : 5000);
 }
 
 // --------------------------------------------------------------------------
@@ -726,8 +805,9 @@ $("#confirmer-import").onclick = async () => {
     });
     fermerTout();
     await charger(S.sid);
-    toast(d.message, d.conflits.length
-      ? { action: { label: "Remplacer les absents", fn: () => proposer("completer") } } : {});
+    const actions = [ANNULER];
+    if (d.liberes.length) actions.push({ label: "Compléter les trous", fn: () => proposer("completer") });
+    toast(d.message, { actions });
   } catch (e) { toast(e.message, { erreur: true }); }
 };
 

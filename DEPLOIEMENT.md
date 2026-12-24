@@ -27,6 +27,10 @@ Durée indicative : une demi-journée, hors délais des demandes à l'informatiq
 | [7. Ouvrir l'accès aux postes](#7-ouvrir-laccès-aux-postes) | Équipe SSI | Lien diffusé |
 | [8. Intégration Sekoia (local runner)](#8-intégration-sekoia-local-runner) | Équipe SSI | Playbooks branchés |
 | [9. Mise en conformité](#9-mise-en-conformité-checklist) | Équipe SSI / DPO | Checklist avant mise en service |
+| [10. Continuité de service](#10-continuité-de-service-mode-dégradé) | Équipe SSI | Que faire si OrgaSSI ou le runner est en panne |
+
+Ensuite : [mise à jour](#mise-à-jour), [sauvegarde et restauration](#sauvegarde-et-restauration),
+[exploitation](#exploitation) et [incidents courants](#incidents-courants).
 
 ---
 
@@ -50,7 +54,8 @@ Durée indicative : une demi-journée, hors délais des demandes à l'informatiq
 
 ## 2. Préparer et durcir la VM
 
-Commandes pour Debian / Ubuntu. Sur RHEL / Rocky : `dnf` à la place d'`apt`, `firewalld` à la place d'`ufw`.
+Commandes pour Debian / Ubuntu. Les différences pour RHEL / Rocky / Alma sont indiquées
+dans les encadrés **RHEL**.
 
 ```bash
 # Système à jour, mises à jour de sécurité automatiques, synchronisation de l'heure
@@ -74,6 +79,10 @@ EOF
 sudo systemctl reload ssh
 ```
 
+> **RHEL** : `sudo dnf install -y dnf-automatic chrony curl git openssl ca-certificates gnupg2`
+> puis `sudo systemctl enable --now dnf-automatic-install.timer` ; le service SSH s'appelle
+> `sshd` (`sudo systemctl reload sshd`).
+
 **Pare-feu** : remplacez `10.0.0.0/8` par le réseau d'administration, puis par celui des postes.
 
 ```bash
@@ -84,6 +93,8 @@ sudo ufw allow 80/tcp && sudo ufw allow 443/tcp              # ou « from <rése
 sudo ufw enable
 ```
 
+> **RHEL** : `sudo firewall-cmd --permanent --add-service=https --add-service=http && sudo firewall-cmd --reload`.
+>
 > Docker publie ses ports en passant **avant** les règles `ufw`. Le filtrage par réseau
 > source des ports 80 et 443 doit donc se faire sur le pare-feu réseau, géré par l'informatique,
 > plutôt que sur la VM.
@@ -101,6 +112,17 @@ https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_C
   | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
 sudo apt update && sudo apt install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
 ```
+
+> **RHEL** :
+> ```bash
+> sudo dnf -y install dnf-plugins-core
+> sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+> sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+> sudo systemctl enable --now docker
+> ```
+> Avec SELinux en mode `enforcing` (à conserver), ajoutez `:Z` aux montages de `docker-compose.yml`
+> (`./data:/data:Z`, `./Caddyfile:/etc/caddy/Caddyfile:ro,Z`, `./certs/tls:/certs:ro,Z`),
+> sinon les conteneurs ne pourront pas lire leurs fichiers.
 
 **Rotation des journaux** des conteneurs, et pas d'escalade de privilèges par défaut :
 
@@ -151,7 +173,7 @@ sudo systemctl restart docker
 ```bash
 sudo mkdir -p /opt/orgassi && sudo chown "$USER": /opt/orgassi
 git clone https://github.com/Strider-CS/OrgaSSI.git /opt/orgassi && cd /opt/orgassi
-git checkout v1.2.0            # toujours une version taguée (voir CHANGELOG.md)
+git checkout v1.3.0            # toujours une version taguée (voir CHANGELOG.md)
 ```
 
 Si un proxy inspecte le HTTPS, copiez aussi son certificat racine dans `certs/ca/`, avant la construction de l'image :
@@ -172,6 +194,7 @@ nano .env
 | `ORGASSI_TLS` | `/certs/orgassi.crt /certs/orgassi.key` avec le certificat d'entreprise, sinon `internal` |
 | `ORGASSI_SEKOIA_TOKEN`, `ORGASSI_SEKOIA_IPS` | à l'[étape 8](#8-intégration-sekoia-local-runner) |
 | `ORGASSI_SMTP_PASSWORD` | si le relais SMTP demande une authentification |
+| `ORGASSI_VERSION` | la version déployée, ex. `v1.3.0` : nomme l'image, ce qui permet le retour arrière |
 
 Dossier des données, réservé à l'utilisateur du conteneur :
 
@@ -200,6 +223,16 @@ Les navigateurs afficheront un avertissement tant que sa racine n'est pas déplo
 `docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt`.
 Il suffit ensuite de passer à l'option A et de lancer `docker compose up -d`.
 
+**Racine de la PKI sur la VM.** Pour que le script de vérification, lancé sur la VM, reconnaisse
+le certificat, installez la racine de l'entreprise dans le magasin du système :
+`sudo cp racine-entreprise.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates`
+(RHEL : `/etc/pki/ca-trust/source/anchors/` puis `sudo update-ca-trust`).
+
+**Renouvellement.** Le certificat d'entreprise expire (souvent au bout d'un an) : notez la date
+donnée par `verifier-installation.sh` dans l'agenda de l'équipe, un mois avant. Pour renouveler :
+nouvelle demande avec la même commande `openssl`, dépôt du nouveau `orgassi.crt`, puis
+`docker compose restart caddy`. Avec `ORGASSI_TLS=internal`, Caddy renouvelle seul.
+
 ## 5. Démarrer et vérifier
 
 ```bash
@@ -215,7 +248,9 @@ Le script de vérification contrôle :
 - le certificat : reconnu, couvre bien le nom, date d'expiration ;
 - les en-têtes de sécurité ;
 - l'obligation d'être connecté, et l'obligation du jeton pour l'API Sekoia ;
-- sur la VM, en plus : l'état du conteneur, les droits sur `.env` et `data`, la sauvegarde planifiée.
+- sur la VM, en plus : l'état du conteneur, les droits sur `.env` et `data`, la sauvegarde planifiée
+  **et réussie depuis moins de 26 h**, l'espace disque, la validité de la configuration et des données
+  (`python -m orgassi verifier-config`).
 
 Corrigez chaque **ÉCHEC** avant d'ouvrir l'outil aux postes. Depuis un poste (WSL ou Git Bash) :
 `bash scripts/verifier-installation.sh orgassi.mon-entreprise.local`.
@@ -235,7 +270,19 @@ Ensuite, dans l'outil :
 - **👥 Équipe** : les membres, avec pour chacun son email, son nom Horoquartz s'il est différent, et son identifiant Sekoia ;
 - **📥 Horoquartz** : import des absences.
 
-Les réglages se trouvent dans `data/config.yaml`, créé au premier démarrage : règles, horaires, Horoquartz, rétention. Après modification, lancez `docker compose restart orgassi`. Pour l'**envoi réel des mails** :
+Les réglages se trouvent dans `data/config.yaml`, créé au premier démarrage : règles, horaires, Horoquartz, rétention.
+Après modification, contrôlez puis appliquez :
+
+```bash
+docker compose exec orgassi python -m orgassi verifier-config   # signale la ligne fautive
+docker compose restart orgassi
+```
+
+**Brouillon automatique** : à partir du jeudi, s'il n'existe pas encore, OrgaSSI prépare le
+planning de la semaine suivante (non envoyé), pour que Sekoia ait toujours une semaine d'avance.
+Désactivable par `regles.brouillon_automatique: false`.
+
+Pour l'**envoi réel des mails** :
 
 ```yaml
 messagerie:
@@ -263,6 +310,18 @@ une **autre machine** du réseau interne. Le runner ne fait que des connexions s
 Sekoia, et c'est lui qui appelle l'API d'OrgaSSI. OrgaSSI fournit l'information : qui est de SOC ou de BAL, et quand.
 **L'attribution des alertes et les évènements Outlook sont faits par les playbooks.**
 
+**0. Test de faisabilité, à faire en premier (une heure).** Avant d'investir dans les playbooks, vérifiez :
+- que votre offre Sekoia inclut les **playbooks sur local runner** (selon l'offre souscrite : à confirmer avec votre interlocuteur Sekoia) ;
+- qu'un playbook de test sur le runner peut faire une **requête HTTP** vers un serveur interne ;
+- que l'action **« Edit Alert »** accepte un `assignee` : c'est l'**UUID de l'utilisateur Sekoia**,
+  à reporter dans 👥 Équipe. Les **cases** n'ont pas de champ d'attribution : seules les alertes
+  peuvent être attribuées automatiquement ;
+- que le runner fait confiance au certificat d'OrgaSSI. Si vous lui donnez un bundle CA personnalisé
+  (`CABundlePath`), il doit contenir **la racine de l'entreprise et les autorités publiques**, sinon
+  le runner ne joindra plus Sekoia.
+
+Si l'un de ces points bloque, OrgaSSI reste utile seul (planning, mails, exports) : l'intégration attendra.
+
 1. **Jeton**, qui ne donne accès qu'à `/api/sekoia/v1/*`, en lecture seule :
    ```bash
    docker compose run --rm orgassi python -m orgassi jeton-sekoia
@@ -284,18 +343,26 @@ Points d'accès (JSON, format détaillé en tête de [`orgassi/sekoia.py`](orgas
 
 | Requête | Usage type dans un playbook |
 |---|---|
-| `GET /api/sekoia/v1/maintenant` (option `?a=<instant ISO 8601>`) | Déclencheur « Alert created » : à qui attribuer l'alerte ? La réponse donne `en_service`, puis `soc` et `bal` avec `nom`, `email` et `sekoia_id`. Hors service, le champ `raison` vaut `hors_horaires`, `week-end`, `ferie`, `non_planifie` ou `pas_de_soc`. |
+| `GET /api/sekoia/v1/maintenant` (option `?a=<instant ISO 8601>`) | Déclencheur « Alert created » : à qui attribuer l'alerte ? La réponse donne `en_service`, puis `soc` et `bal` avec `nom`, `email` et `sekoia_id`. Hors service, le champ `raison` vaut `hors_horaires`, `week-end`, `ferie`, `non_planifie`, `pas_de_soc` ou `soc_indisponible` (le SOC prévu est absent ou désactivé et n'a pas encore été remplacé : OrgaSSI ne désigne **jamais** une personne absente). |
 | `GET /api/sekoia/v1/aujourdhui` | Récapitulatif du jour (SOC, BAL, disponibles, absents) |
 | `GET /api/sekoia/v1/planning?du=AAAA-MM-JJ&au=…` (93 jours max) | Déclencheur Cron, par exemple le vendredi, pour créer les évènements Outlook : pour chaque jour, `soc`, `bal` et `creneau` (`debut` et `fin`, avec fuseau) |
 
 Exemples de playbooks :
 
 - **Attribution des alertes** : *Alert created* → action HTTP `GET …/maintenant`, exécutée sur le runner.
-  Si `en_service` est vrai, attribuer l'alerte à `soc.sekoia_id` ; sinon, appliquer une règle de repli (nuit, week-end…).
+  Si `en_service` est vrai, attribuer l'alerte à `soc.sekoia_id` ; sinon, ou **si l'appel échoue**
+  (branche d'erreur du playbook), appliquer la règle de repli : voir [Continuité de service](#10-continuité-de-service-mode-dégradé).
 - **Calendrier** : *Cron* hebdomadaire → `GET …/planning?du=<lundi>&au=<vendredi>`. Pour chaque
   jour, créer l'évènement Outlook « SOC » ou « BAL » de `creneau.debut` à `creneau.fin`.
 
-Renseignez l'**identifiant Sekoia** et l'**email** de chacun dans 👥 Équipe. En cas de doute, renouvelez le jeton : nouveau jeton dans `.env` et dans Sekoia, puis `docker compose up -d`.
+Renseignez l'**identifiant Sekoia** et l'**email** de chacun dans 👥 Équipe. Chaque appel du runner
+est tracé dans `audit.log` (`api_sekoia`, ou `api_sekoia_refusee` pour un jeton ou une adresse refusés).
+
+**Renouveler le jeton sans coupure** (une fois par an, ou à tout doute) :
+1. dans `.env`, copiez la valeur actuelle de `ORGASSI_SEKOIA_TOKEN` dans `ORGASSI_SEKOIA_TOKEN_PRECEDENT`,
+   et mettez un nouveau jeton dans `ORGASSI_SEKOIA_TOKEN` ; `docker compose up -d` : les deux sont acceptés ;
+2. remplacez le jeton dans les secrets Sekoia ;
+3. videz `ORGASSI_SEKOIA_TOKEN_PRECEDENT`, puis `docker compose up -d`.
 
 ## 9. Mise en conformité (checklist)
 
@@ -304,11 +371,16 @@ Renseignez l'**identifiant Sekoia** et l'**email** de chacun dans 👥 Équipe. 
 **Données personnelles (RGPD)** — à voir avec le DPO
 
 - [ ] Traitement inscrit au **registre des traitements**.
-  - Finalité : organisation des astreintes SOC / BAL.
+  - Finalité : organisation des **permanences** SOC / BAL en heures ouvrées.
+  - Base légale : intérêt légitime de l'employeur (organisation du service), à confirmer avec le DPO.
   - Données : nom, email, absences sans motif médical, comptes, journal d'audit.
   - Personnes concernées : l'équipe SSI.
   - Durée de conservation : `retention_mois`, 12 mois par défaut.
-- [ ] Équipe informée du traitement.
+- [ ] Équipe informée du traitement (mention d'information, droits d'accès et de rectification).
+- [ ] **Instances représentatives (CSE)** informées si votre organisation le prévoit pour un outil
+  d'organisation du travail. Vocabulaire : il s'agit de **permanences** sur le temps de travail
+  (plage 7 h – 19 h), pas d'**astreintes** au sens du Code du travail, qui ouvrent droit à compensation.
+  Si la plage dépasse les horaires de chacun, faites valider l'organisation par les RH.
 - [ ] Aucun motif médical saisi. L'outil remplace les motifs sensibles par « Indisponible ».
 - [ ] Purge automatique active : elle est quotidienne, et un bilan est écrit dans `audit.log`.
 
@@ -335,40 +407,92 @@ Renseignez l'**identifiant Sekoia** et l'**email** de chacun dans 👥 Équipe. 
   - audit : `data/donnees/audit.log`, qui trace qui a fait quoi et quand ;
   - accès HTTP : journaux de Caddy.
 - [ ] Référent technique et suppléant désignés. Ce guide est conservé avec la documentation d'exploitation.
+- [ ] La **restauration a été testée** (`scripts/tester-restauration.sh`) et la clé privée GPG est conservée
+  par deux personnes, hors de la VM.
+
+**Organisation** — à décider avant la mise en service
+
+- [ ] Couverture **hors heures ouvrées** (nuits, week-ends, fériés) : qui reçoit les alertes ? OrgaSSI
+  ne planifie que les jours ouvrés ; les playbooks doivent appliquer une règle explicite.
+- [ ] **SOC de secours** : qui prend le relais si le SOC du jour est absent et que personne n'a encore
+  utilisé « ⚡ Indispo soudaine » ?
+- [ ] **Pilote** de 2 à 4 semaines en parallèle de l'organisation actuelle, puis bilan dans 💡 Idées.
+
+## 10. Continuité de service (mode dégradé)
+
+OrgaSSI n'est pas critique pour la détection : une panne ne doit jamais laisser une alerte sans
+propriétaire. Principes à mettre en place :
+
+| Situation | Effet | Réponse prévue |
+|---|---|---|
+| OrgaSSI arrêté ou injoignable depuis le runner | `…/maintenant` échoue | Branche d'erreur du playbook : attribuer à un **attributaire par défaut** (le responsable SOC, ou un groupe), et notifier l'équipe |
+| Réponse `en_service: false` | Hors heures, férié, pas de planning, SOC indisponible | Même règle de repli ; pour `soc_indisponible`, prévenir l'équipe pour qu'elle utilise « ⚡ Indispo soudaine » |
+| Panne longue (VM perdue) | Plus de planning consultable | **Le dernier mail envoyé à l'équipe fait foi** ; restauration depuis la sauvegarde sur une nouvelle VM |
+| Runner en panne | Plus d'attribution automatique | Attribution manuelle par le SOC du jour (consulter OrgaSSI ou le dernier mail) |
+
+Garde-fous recommandés :
+- un playbook **Cron** toutes les heures qui recherche les alertes **non attribuées** depuis plus de 30 min et prévient l'équipe ;
+- la supervision de `https://<domaine>/health` **depuis la machine du runner** (pas seulement depuis la VM) ;
+- objectifs : reprise en moins d'une demi-journée (**RTO**), perte de données d'au plus 24 h (**RPO**, sauvegarde quotidienne).
 
 ## Mise à jour
 
+Une fois par mois au moins (correctifs de sécurité de l'image de base et de Caddy), et à chaque nouvelle version :
+
 ```bash
 cd /opt/orgassi
+./scripts/sauvegarde.sh /opt/orgassi /mnt/sauvegardes/orgassi   # sauvegarde avant intervention
 git fetch --tags && git checkout vX.Y.Z      # lire le CHANGELOG avant
-docker compose up -d --build
+sed -i 's/^ORGASSI_VERSION=.*/ORGASSI_VERSION=vX.Y.Z/' .env
+docker compose pull caddy                    # dernière image Caddy
+docker compose build --pull                  # reconstruit OrgaSSI sur une image de base à jour
+docker compose up -d
 ./scripts/verifier-installation.sh
 ```
 
-Retour arrière : `git checkout <version précédente>` puis la même commande. Les données restent compatibles,
-sauf mention contraire dans le CHANGELOG.
+Retour arrière : remettez l'ancienne valeur de `ORGASSI_VERSION` dans `.env` et `git checkout` de
+l'ancienne version, puis `docker compose up -d` : l'image précédente est réutilisée sans reconstruction.
+Les données restent compatibles, sauf mention contraire dans le CHANGELOG.
 
 ## Sauvegarde et restauration
 
-Tout l'état de l'outil est dans `data/`. Planifiez une sauvegarde quotidienne chiffrée vers l'espace de sauvegarde :
+**Contenu** : `data/` (équipe, absences, plannings, comptes, audit, réglages), `.env` (secrets) et
+`certs/tls/` (certificat et clé). Le code se récupère sur GitHub.
+
+**Chiffrement obligatoire** : l'archive est chiffrée **à la volée** pour une clé publique GPG ;
+aucune copie en clair n'est écrite. Générez la paire de clés **hors de la VM**, gardez la clé privée
+en deux exemplaires (coffre de mots de passe de l'équipe, et support hors ligne), et importez
+seulement la clé publique pour root sur la VM : `sudo gpg --import cle-publique.asc`.
+
+**Destination** : un partage monté (NAS, partage réseau) **hors de la VM** ; le script refuse un
+simple dossier local, qui disparaîtrait avec la VM.
 
 ```bash
 sudo tee /etc/cron.d/orgassi-sauvegarde >/dev/null <<'EOF'
-0 2 * * * root ORGASSI_GPG_DESTINATAIRE=securite@mon-entreprise.fr /opt/orgassi/scripts/sauvegarde.sh /opt/orgassi/data /mnt/sauvegardes/orgassi
+MAILTO=root
+0 2 * * * root ORGASSI_GPG_DESTINATAIRE=securite@mon-entreprise.fr /opt/orgassi/scripts/sauvegarde.sh /opt/orgassi /mnt/sauvegardes/orgassi
 EOF
 ```
 
-La clé publique GPG du destinataire doit être importée pour root : `sudo gpg --import cle.asc`.
-Les sauvegardes sont conservées 30 jours (`ORGASSI_GARDER_JOURS`).
+Les sauvegardes sont conservées 30 jours (`ORGASSI_GARDER_JOURS`). Chaque réussite est datée dans
+`data/.derniere_sauvegarde`, que `verifier-installation.sh` contrôle (échec au-delà de 26 h).
 
-Pour restaurer :
+**Tester la restauration** une fois à la mise en service, puis chaque trimestre, depuis un poste
+qui détient la clé privée (rien n'est modifié sur le serveur) :
 
 ```bash
+./scripts/tester-restauration.sh /mnt/sauvegardes/orgassi/orgassi_AAAAMMJJ_HHMMSS.tar.gz.gpg
+```
+
+**Restaurer** :
+
+```bash
+cd /opt/orgassi
 docker compose down
 sudo mv data data.ancien
-gpg -d orgassi_AAAAMMJJ_HHMMSS.tar.gz.gpg | sudo tar -xz     # recrée data/
+gpg -d orgassi_AAAAMMJJ_HHMMSS.tar.gz.gpg | sudo tar -xz     # recrée data/ (et .env, certs/tls si besoin)
 sudo chown -R 10001:10001 data && sudo chmod 700 data
-docker compose up -d
+docker compose up -d && ./scripts/verifier-installation.sh
 ```
 
 ## Exploitation
@@ -378,28 +502,55 @@ docker compose up -d
 | État des conteneurs | `docker compose ps` |
 | Journaux applicatifs | `docker compose logs -f orgassi` |
 | Journaux d'accès HTTPS | `docker compose logs -f caddy` |
-| Journal d'audit | `data/donnees/audit.log` (une ligne JSON par action) |
-| Santé (supervision) | `GET https://<domaine>/health` → `{"statut": "ok"}` |
+| Journal d'audit | `sudo cat data/donnees/audit.log` (une ligne JSON par action ; `data/` n'est lisible qu'en root) |
+| Santé (supervision) | `GET https://<domaine>/health` → `{"statut": "ok", "version": …}` ; en cas de problème, code 503 et `detail` |
+| Contrôler config et données | `docker compose exec orgassi python -m orgassi verifier-config` |
 | Gérer les comptes | `docker compose exec orgassi python -m orgassi utilisateur ...` |
 | Purge RGPD manuelle | `docker compose exec orgassi python -m orgassi purger` (automatique chaque jour) |
 | Contrôle complet | `./scripts/verifier-installation.sh` |
+| Déconnecter toutes les sessions d'un compte | changer son mot de passe : `docker compose exec orgassi python -m orgassi utilisateur mdp <login>` |
+
+### Incidents courants
+
+| Symptôme | Cause probable | Action |
+|---|---|---|
+| `/health` en 503, `detail` cite un fichier | fichier YAML modifié à la main et invalide | `verifier-config` donne la ligne ; corriger ou restaurer le fichier depuis la sauvegarde |
+| « Une autre modification est en cours » | une opération longue (envoi de mail, import) | réessayer quelques secondes plus tard |
+| Le runner reçoit 401 | jeton changé d'un seul côté | voir « Renouveler le jeton » (étape 8) |
+| Le runner reçoit 403 | adresse du runner hors de `ORGASSI_SEKOIA_IPS` | corriger `.env`, `docker compose up -d` |
+| `raison: soc_indisponible` | absence importée après le planning | dans l'outil : « Compléter », ou « ⚡ Indispo soudaine » |
+| Mauvaise manipulation dans la grille | — | bouton **Annuler** du message de confirmation |
+
+Contacts (à compléter) : référent technique, suppléant, administrateur de la VM, interlocuteur Sekoia.
 
 ## Mesures de sécurité en place
 
 - **Conteneur** : utilisateur non-root (uid 10001), système de fichiers en lecture seule hors `/data`,
   aucune capacité Linux, `no-new-privileges`, aucun port exposé en dehors du reverse proxy.
 - **HTTPS** : HSTS, redirection depuis HTTP. Cookie de session `Secure`, `HttpOnly`, `SameSite=Strict`, d'une durée de 12 h.
+- **Sessions révocables** : la déconnexion, le changement de mot de passe ou la suppression d'un compte
+  invalident immédiatement toutes ses sessions, y compris un cookie copié.
 - **Mots de passe** : hachés (scrypt), 12 caractères minimum, blocage de 15 min après 5 échecs.
 - **Navigateur** : anti-CSRF (en-tête dédié + contrôle de l'origine), CSP stricte, `X-Frame-Options: DENY`, `nosniff`.
 - **API Sekoia** : lecture seule, protégée par jeton et filtrable par adresse.
-- **Données** : journal d'audit, purge automatique au-delà de la durée de rétention, aucun motif médical stocké.
-- **Dépendances** : versions figées, mises à jour proposées par Dependabot, CI à chaque modification
-  (tests, construction de l'image, validation du reverse proxy).
+- **Données** : journal d'audit (y compris les appels du runner et le détail des changements d'équipe),
+  purge automatique au-delà de la durée de rétention, aucun motif médical stocké, aucun motif d'absence
+  transmis à Sekoia. Écritures atomiques et verrouillées : un arrêt brutal ne laisse pas de fichier à moitié écrit.
+- **Exports** : les cellules commençant par `=`, `+`, `-` ou `@` sont neutralisées (pas d'injection de formule dans Excel).
+- **Sauvegardes** : chiffrées à la volée, hors de la VM, restauration testable sans toucher au serveur.
+- **Dépendances** : versions figées, mises à jour proposées par Dependabot (Python, image de base,
+  Caddy, actions), CI à chaque modification (tests, `pip-audit`, construction et démarrage de l'image,
+  validation du docker-compose et du reverse proxy). Ressources du conteneur limitées (mémoire, processus, CPU).
 
 ## Évolutions prévues
 
 - **SSO d'entreprise** : placer un proxy d'authentification (ex. oauth2-proxy) devant OrgaSSI dans
   `docker-compose.yml`, et faire lire à OrgaSSI l'identité transmise par ce proxy à la place des comptes locaux.
-- **Base SQLite** si l'usage simultané augmente. Le stockage est isolé dans `config.py` et `stockage.py`.
+- **Base SQLite avec identifiants stables** pour les personnes (au lieu du nom), avec une version du
+  format de données et des migrations. Le stockage est isolé dans `config.py` et `stockage.py`.
+- **Catalogue de créneaux** (SOC, BAL, puis éventuellement astreinte de nuit / week-end) au lieu de
+  deux rôles fixes, si l'organisation l'exige.
+- **Rôles** (lecture seule / planificateur / administrateur) et description OpenAPI de l'API Sekoia.
+- **Import Horoquartz par API ou export CSV** plutôt que par PDF, à demander aux RH.
 - **Publication de l'image** dans un registre (GitHub Container Registry) depuis la CI, pour ne plus
   construire l'image sur le serveur.

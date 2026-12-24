@@ -63,10 +63,16 @@ def _couleur_utile(o) -> bool:
     return bool(o.get("fill")) and c not in ((0, 0, 0), (0.0, 0.0, 0.0), (0,), (0.0,))
 
 
+PAGES_MAX = 20
+TAILLE_MAX = 10 * 1024 * 1024
+
+
 def lire_pdf(source) -> Export:
     import pdfplumber  # import local : dépendance chargée seulement si on importe
 
     if isinstance(source, (bytes, bytearray)):
+        if len(source) > TAILLE_MAX:
+            raise FormatInconnu("PDF trop volumineux (10 Mo maximum).")
         source = io.BytesIO(source)
     try:
         pdf = pdfplumber.open(source)
@@ -74,6 +80,9 @@ def lire_pdf(source) -> Export:
         raise FormatInconnu(f"PDF illisible : {e}") from e
 
     with pdf:
+        if not pdf.pages or len(pdf.pages) > PAGES_MAX:
+            raise FormatInconnu(f"PDF inattendu : {len(pdf.pages)} page(s) (un planning d'équipe en compte "
+                                f"quelques-unes, {PAGES_MAX} au maximum).")
         texte_p1 = pdf.pages[0].extract_text() or ""
         if "planning d'équipe" not in texte_p1.lower() and "planning d’équipe" not in texte_p1.lower():
             raise FormatInconnu("Ce PDF ne ressemble pas à une « Édition du planning d'équipe » eTemptation.")

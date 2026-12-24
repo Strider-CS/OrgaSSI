@@ -12,7 +12,8 @@ from datetime import date, datetime, timedelta
 import yaml
 
 from . import stockage
-from .config import JOURS, ROLES, Chemins, charger_equipe, charger_reglages
+from .verrou import verrou_donnees
+from .config import JOURS, ROLES, Chemins, charger_equipe, charger_reglages, ecrire_atomique
 from .notification import _nouveau_message, messagerie
 
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
@@ -85,8 +86,7 @@ def destinataires_par_defaut(chemins: Chemins) -> list[str]:
 
 
 def memoriser_destinataires(chemins: Chemins, dest: list[str]) -> None:
-    _fichier_dest(chemins).write_text(
-        yaml.safe_dump({"destinataires": dest}, allow_unicode=True), encoding="utf-8")
+    ecrire_atomique(_fichier_dest(chemins), yaml.safe_dump({"destinataires": dest}, allow_unicode=True))
 
 
 def analyser_destinataires(texte: str | list) -> list[str]:
@@ -192,13 +192,14 @@ def envoyer(chemins: Chemins, lundi: date, portee: str, destinataires: list[str]
     msg = _nouveau_message(reglages.messagerie.get("expediteur") or "orgassi@localhost", destinataires, m["sujet"])
     msg.set_content(m["texte"])
     msg.add_alternative(m["html"], subtype="html")
-    resultat = messagerie(reglages, chemins).envoyer(msg)
-    memoriser_destinataires(chemins, destinataires)
-    for l in m["lundis"]:
-        p = stockage.charger(chemins, l)
-        if p:
-            marquer_diffuse(p)
-            stockage.sauver(chemins, p)
+    resultat = messagerie(reglages, chemins).envoyer(msg)  # hors verrou : le SMTP peut être lent
+    with verrou_donnees(chemins):
+        memoriser_destinataires(chemins, destinataires)
+        for l in m["lundis"]:
+            p = stockage.charger(chemins, l)
+            if p:
+                marquer_diffuse(p)
+                stockage.sauver(chemins, p)
     return f"Mail « {m['sujet']} » {resultat}"
 
 

@@ -20,6 +20,13 @@ jobs:
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+      - name: Vulnérabilités connues des dépendances
+        # CVE-2026-137940 (Pillow, dépendance indirecte de pdfplumber) : aucune version corrigée
+        # publiée ; OrgaSSI n'extrait que le texte des PDF et ne décode jamais d'image.
+        # À retirer dès que Dependabot propose le correctif.
+        run: pip install pip-audit && pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
+      - name: Syntaxe des scripts d'exploitation
+        run: for f in scripts/*.sh demo.sh lancer.sh; do bash -n "$f"; done
 
   image:
     runs-on: ubuntu-latest
@@ -28,6 +35,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Construction de l'image Docker
         run: docker build -t orgassi:ci .
+      - name: Validation du docker-compose avec le .env d'exemple
+        run: cp .env.example .env && docker compose config -q
+      - name: L'image démarre et répond sur /health
+        run: |
+          docker run -d --name orgassi-ci --read-only --tmpfs /tmp --tmpfs /data:uid=10001,gid=10001 -p 8000:8000 orgassi:ci
+          for i in $(seq 20); do curl -fs localhost:8000/health && exit 0; sleep 1; done
+          docker logs orgassi-ci; exit 1
       - name: Validation de la configuration du reverse proxy
         run: |
           docker run --rm -e ORGASSI_DOMAINE=orgassi.exemple.local \

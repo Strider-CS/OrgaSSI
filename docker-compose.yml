@@ -2,9 +2,13 @@
 services:
   orgassi:
     build: .
-    image: orgassi:local
+    image: orgassi:${ORGASSI_VERSION:-local}   # une image par version : retour arrière sans reconstruire
     restart: unless-stopped
     env_file: .env
+    # Garde-fous : un PDF piégé ou une boucle ne peuvent pas épuiser la VM
+    mem_limit: 1g
+    pids_limit: 200
+    cpus: 1.5
     volumes:
       - ./data:/data            # données (équipe, absences, plannings, comptes, audit) — à sauvegarder
     read_only: true
@@ -21,7 +25,10 @@ services:
   caddy:
     image: caddy:2.8-alpine
     restart: unless-stopped
-    env_file: .env
+    # Seules les variables utiles au proxy : aucun secret de l'application dans ce conteneur exposé
+    environment:
+      ORGASSI_DOMAINE: ${ORGASSI_DOMAINE:?ORGASSI_DOMAINE à définir dans .env}
+      ORGASSI_TLS: ${ORGASSI_TLS:-internal}
     ports:
       - "80:80"
       - "443:443"

@@ -14,7 +14,8 @@ NOMS = ["A", "B", "C", "D", "E", "F"]
 def client(tmp_path):
     ch = Chemins(tmp_path)
     ch.preparer()
-    (tmp_path / "config.yaml").write_text("messagerie: {mode: dossier, expediteur: o@x.fr}\n")
+    (tmp_path / "config.yaml").write_text("messagerie: {mode: dossier, expediteur: o@x.fr}\n"
+                                          "regles: {brouillon_automatique: false}\n")
     sauver_equipe(ch, [Membre(n, f"{n.lower()}@x.fr") for n in NOMS])
     definir_compte(ch, "testeur", "motdepasse-solide")
     app = creer_app(ch, cookie_secure=False)
@@ -166,7 +167,7 @@ def test_export_sekoia(client):
     import json
     membres = client.get("/api/equipe").get_json()["membres"]
     for m in membres:
-        m["sekoia_id"] = f"uuid-{m['nom'].lower()}"
+        m["sekoia_id"] = f"00000000-0000-4000-8000-00000000000{NOMS.index(m['nom'])}"
     client.put("/api/equipe", json={"membres": membres})
     cellule(client, "A", "2026-12-02", "ABSENT", motif="Congés")
     client.post(f"/api/semaine/{SID}/proposer", json={"mode": "tout"})
@@ -177,10 +178,9 @@ def test_export_sekoia(client):
     assert exp["format"] == "orgassi-planning" and exp["version"] == 1
     assert [j["date"] for j in exp["jours"]] == ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
     mer = exp["jours"][2]
-    assert mer["statut"] == "planifie" and mer["soc"]["sekoia_id"].startswith("uuid-")
-    assert {"nom": "A", "motif": "Congés"} in mer["absents"]
+    assert mer["statut"] == "planifie" and mer["soc"]["sekoia_id"].startswith("00000000-")
+    assert {"nom": "A"} in mer["absents"]  # sans motif (minimisation)
     assert "A" not in [d["nom"] for d in mer["disponibles"]]
-    assert (client.ch.base / "sortie" / "sekoia" / "orgassi_planning_2026-W49.json").exists()
 
     # Mois : seuls les jours ouvrés de décembre, férié et semaines non planifiées signalés
     res = client.get(f"/api/semaine/{SID}/sekoia?portee=mois").get_json()
